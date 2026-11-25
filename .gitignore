@@ -10,3 +10,6 @@ server/data
 *.log
 public/ocr
 other_project
+# plate network models + ONNX runtime — placed by scripts/copy-ocr-assets.mjs (npm install)
+public/anpr
+public/ort

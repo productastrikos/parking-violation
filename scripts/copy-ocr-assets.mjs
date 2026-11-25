@@ -37,6 +37,44 @@ for (const f of ['tesseract-core-simd-lstm.wasm.js', 'tesseract-core-lstm.wasm.j
   copy(`tesseract.js-core/${f}`, f);
 }
 
+/* ── The plate network (src/guard/offline/plateNet.ts): ONNX Runtime Web's
+   WebAssembly engine under public/ort/, and two open models under public/anpr/:
+     plate-detector.onnx  finds the plate in the photo (YOLOv9-t, 384 px,
+                          open-image-models by ankandrew, MIT licence)
+     plate-reader.onnx    reads the characters (fast-plate-ocr CCT-S v2 "global",
+                          ankandrew, MIT licence)
+   Downloaded once on the build machine, checked against pinned SHA-256 sums. */
+const ortOut = path.join(root, 'public', 'ort');
+fs.mkdirSync(ortOut, { recursive: true });
+for (const f of ['ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs']) {
+  const src = path.join(root, 'node_modules', 'onnxruntime-web', 'dist', f);
+  if (fs.existsSync(src)) fs.copyFileSync(src, path.join(ortOut, f));
+  else console.warn(`[anpr] missing onnxruntime-web/dist/${f} — the plate network is off; the reader still works`);
+}
+const anprOut = path.join(root, 'public', 'anpr');
+fs.mkdirSync(anprOut, { recursive: true });
+const MODELS = [
+  { file: 'plate-detector.onnx', url: 'https://github.com/ankandrew/open-image-models/releases/download/assets/yolo-v9-t-384-license-plates-end2end.onnx', sha256: '888397b96d761c89db40bc9c305838e8652660f5e282c2cadebbe8d2951a77a8' },
+  { file: 'plate-reader.onnx', url: 'https://github.com/ankandrew/fast-plate-ocr/releases/download/arg-plates/cct_s_v2_global.onnx', sha256: '384bbbd2cea3ef54761d3df70822ef3a349ee1a112aeafddbe0e3ba06bc6e47b' },
+];
+const { createHash } = await import('node:crypto');
+const sha = (f) => createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+for (const m of MODELS) {
+  const dest = path.join(anprOut, m.file);
+  if (fs.existsSync(dest) && sha(dest) === m.sha256) continue;
+  try {
+    const res = await fetch(m.url, { redirect: 'follow' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    const got = createHash('sha256').update(buf).digest('hex');
+    if (got !== m.sha256) throw new Error(`checksum mismatch (${got.slice(0, 12)}…)`);
+    fs.writeFileSync(dest, buf);
+    console.log(`[anpr] ${m.file} ready (${(buf.length / 1e6).toFixed(1)} MB)`);
+  } catch (e) {
+    console.warn(`[anpr] ${m.file} download failed (${e.message}) — the plate network is off; the reader still works`);
+  }
+}
+
 const lang = path.join(out, 'eng.traineddata.gz');
 if (fs.existsSync(lang) && fs.statSync(lang).size > 100_000) {
   console.log('[ocr] assets ready in public/ocr');

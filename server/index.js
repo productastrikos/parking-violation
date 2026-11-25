@@ -35,12 +35,18 @@ import compression from 'compression';
 import multer from 'multer';
 import { Server as SocketServer } from 'socket.io';
 
+import os from 'node:os';
 import * as store from './lib/store.js';
+import * as dock from './lib/dock.js';
 import { vision, complete, llmStatus } from './lib/llm.js';
 import { VIOLATION_TYPES, SEVERITIES, EMIRATES, AREAS, CITY, STATUSES, typeById, areaById } from '../shared/catalog.js';
-import { intelPack, fieldPack, plateKey } from '../shared/intel.js';
+import { intelPack, fieldPack, plateKey, repeatOffenders } from '../shared/intel.js';
+import { verifyNotice } from './lib/noticeVerify.js';
+import { backupJob, listDrives, startBackup, storageStatus } from './lib/backup.js';
 
 const PORT = Number(process.env.PORT) || 4357;
+/** How the laptop is named to the guards' devices during a USB handover. */
+const HUB_NAME = (process.env.HUB_NAME || os.hostname() || 'Park Patrol Hub').replace(/[^A-Za-z0-9 ._-]/g, '').slice(0, 40) || 'Park Patrol Hub';
 /* The laptop ("Hub") package: this one process also serves the built web app
    (dashboard + guard app) from WEB_DIR, on the same port — no Vite, no nginx.
    HOST=127.0.0.1 keeps it on this computer (no firewall prompt); OPEN_BROWSER
@@ -62,6 +68,8 @@ const ALLOWED = (process.env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim
 const corsOrigin = ALLOWED.length ? (origin, cb) => cb(null, !origin || ALLOWED.includes(origin)) : true;
 app.use(cors({ origin: corsOrigin }));
 app.use(compression());
+// The USB dock posts tickets with their photos as JSON (base64) — allow that size there only.
+app.use('/api/dock/device', express.json({ limit: '40mb' }));
 app.use(express.json({ limit: '1mb' }));
 app.use((_req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff');
@@ -203,7 +211,7 @@ const num = (v) => (v === null || v === undefined || v === '' ? null : Number.is
  *          cable import the guard named on the ticket)
  *   via    'network' | 'cable'
  */
-function ingestViolation({ input, files, guard, via = 'network', importedBy = null }) {
+function ingestViolation({ input, files, guard, via = 'network', importedBy = null, cableNote = null }) {
   const id = str(input.id, 64);
   if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) throw store.httpError(400, 'Missing record id');
 
@@ -277,7 +285,7 @@ function ingestViolation({ input, files, guard, via = 'network', importedBy = nu
     history: [
       { at: capturedAt, by: guard.name, action: input.capturedOffline ? 'Captured on phone (offline)' : 'Captured on phone' },
       via === 'cable'
-        ? { at: receivedAt, by: importedBy?.name ?? 'Laptop', action: 'Received over USB cable', note: `read from the ticket picture saved on ${str(input.deviceLabel, 60) || 'the phone'}` }
+        ? { at: receivedAt, by: importedBy?.name ?? 'Laptop', action: 'Received over USB cable', note: cableNote ?? `read from the ticket picture saved on ${str(input.deviceLabel, 60) || 'the phone'}` }
         : { at: receivedAt, by: 'Server', action: 'Received and stored' },
     ],
   };
@@ -348,71 +356,82 @@ app.post(
       discard();
       return res.status(400).json({ error: 'Not a Park Patrol ticket picture' });
     }
-    const rec = p.rec;
-    // The guard named on the ticket. A phone from another deployment may carry a guard this laptop does not know — keep the ticket, say so.
-    const known = store.findUser(rec.guardId);
-    const guard = known ?? { id: str(rec.guardId, 40).toLowerCase() || 'unknown', name: str(rec.guardName, 80) || 'Unknown guard', role: 'guard' };
-
     let out;
     try {
-      const { sentAt: _ignored, ...input } = rec;
-      out = ingestViolation({ input, files, guard, via: 'cable', importedBy: req.user });
+      out = importCableTicket({ p, files, importedBy: req.user });
     } catch (e) {
       discard();
       return res.status(e.status || 500).json({ error: e.message });
     }
-    let { violation: v } = out;
-    const { created } = out;
-    let repaired = 0;
-    if (!created) {
-      // Already here. If its photo files went missing on this laptop (data folder lost or cleaned),
-      // the same picture brings them back; otherwise the new copies are not needed.
-      const onDisk = (p) => fs.existsSync(path.join(store.UPLOAD_DIR, path.basename(p.url)));
-      const photos = [...(v.photos ?? [])];
-      for (const kind of ['vehicle', 'plate']) {
-        const f = files[kind]?.[0];
-        if (!f) continue;
-        const cur = photos.findIndex((p) => p.kind === kind);
-        if (cur === -1 || !onDisk(photos[cur])) {
-          const entry = { kind, url: `/uploads/${f.filename}` };
-          if (cur === -1) photos.push(entry);
-          else photos[cur] = entry;
-          repaired += 1;
-          f.keep = true;
-        }
-      }
-      for (const f of Object.values(files).flat()) if (!f.keep) fs.rm(f.path, { force: true }, () => {});
-      if (repaired) v = store.setPhotos(v.id, photos) ?? v;
-    }
-
-    let fine = null;
-    if (p.fine?.notice) {
-      const already = (v.notices ?? []).some((n) => n.id === p.fine.opId);
-      try {
-        v = store.recordNoticePrint(
-          v.id,
-          { opId: p.fine.opId, at: p.fine.at, method: p.fine.method, printer: p.fine.printer, deviceId: rec.deviceId, deviceLabel: rec.deviceLabel, notice: p.fine.notice },
-          guard,
-          'app',
-        );
-        fine = { amount: p.fine.notice.fine ?? null, logged: !already };
-      } catch (e) {
-        fine = { amount: p.fine.notice.fine ?? null, logged: false, error: e.message };
-      }
-    }
-
-    if (rec.deviceId) {
-      const patch = { lastSync: Date.now(), lastCable: Date.now(), userId: guard.id, userName: guard.name };
-      if (str(rec.deviceLabel, 60)) patch.label = str(rec.deviceLabel, 60);
-      const d = store.touchDevice(str(rec.deviceId, 64), patch);
-      io.to('console').emit('device:status', { device: d });
-    }
-    if (created) io.to('console').emit('violation:created', { violation: v, stats: store.stats() });
-    else if (fine?.logged || repaired) emitUpdated(v);
-    res.status(created ? 201 : 200).json({ violation: v, created, duplicate: !created, fine, guardKnown: Boolean(known), photosRestored: repaired });
-    if (created) runPlateCheck(v);
+    res.status(out.created ? 201 : 200).json(out.body);
   },
 );
+
+/**
+ * Store one ticket handed over by cable — shared by the dashboard's picture
+ * import (above) and the automatic USB dock (/api/dock/device/ticket), so a
+ * ticket is treated the same whichever way it arrived. `files` is multer's
+ * shape ({ vehicle: [{ filename, path }], plate: [...] }). Throws httpError.
+ */
+function importCableTicket({ p, files, importedBy, cableNote }) {
+  const rec = p.rec;
+  // The guard named on the ticket. A phone from another deployment may carry a guard this laptop does not know — keep the ticket, say so.
+  const known = store.findUser(rec.guardId);
+  const guard = known ?? { id: str(rec.guardId, 40).toLowerCase() || 'unknown', name: str(rec.guardName, 80) || 'Unknown guard', role: 'guard' };
+
+  const { sentAt: _ignored, ...input } = rec;
+  const out = ingestViolation({ input, files, guard, via: 'cable', importedBy, cableNote });
+  let { violation: v } = out;
+  const { created } = out;
+  let repaired = 0;
+  if (!created) {
+    // Already here. If its photo files went missing on this laptop (data folder lost or cleaned),
+    // the same ticket brings them back; otherwise the new copies are not needed.
+    const onDisk = (ph) => fs.existsSync(path.join(store.UPLOAD_DIR, path.basename(ph.url)));
+    const photos = [...(v.photos ?? [])];
+    for (const kind of ['vehicle', 'plate']) {
+      const f = files[kind]?.[0];
+      if (!f) continue;
+      const cur = photos.findIndex((ph) => ph.kind === kind);
+      if (cur === -1 || !onDisk(photos[cur])) {
+        const entry = { kind, url: `/uploads/${f.filename}` };
+        if (cur === -1) photos.push(entry);
+        else photos[cur] = entry;
+        repaired += 1;
+        f.keep = true;
+      }
+    }
+    for (const f of Object.values(files).flat()) if (!f.keep) fs.rm(f.path, { force: true }, () => {});
+    if (repaired) v = store.setPhotos(v.id, photos) ?? v;
+  }
+
+  let fine = null;
+  if (p.fine?.notice) {
+    const already = (v.notices ?? []).some((n) => n.id === p.fine.opId);
+    try {
+      v = store.recordNoticePrint(
+        v.id,
+        { opId: p.fine.opId, at: p.fine.at, method: p.fine.method, printer: p.fine.printer, deviceId: rec.deviceId, deviceLabel: rec.deviceLabel, notice: p.fine.notice },
+        guard,
+        'app',
+      );
+      fine = { amount: p.fine.notice.fine ?? null, logged: !already };
+    } catch (e) {
+      fine = { amount: p.fine.notice.fine ?? null, logged: false, error: e.message };
+    }
+  }
+
+  if (rec.deviceId) {
+    const patch = { lastSync: Date.now(), lastCable: Date.now(), userId: guard.id, userName: guard.name };
+    if (str(rec.deviceLabel, 60)) patch.label = str(rec.deviceLabel, 60);
+    const d = store.touchDevice(str(rec.deviceId, 64), patch);
+    io.to('console').emit('device:status', { device: d });
+  }
+  if (created) io.to('console').emit('violation:created', { violation: v, stats: store.stats() });
+  else if (fine?.logged || repaired) emitUpdated(v);
+  if (created) runPlateCheck(v);
+  return { created, body: { violation: v, created, duplicate: !created, fine, guardKnown: Boolean(known), photosRestored: repaired } };
+}
 
 app.get('/api/violations', requireUser, console_, (req, res) => {
   const { status, type, guard, area, plate, limit } = req.query;
@@ -550,6 +569,143 @@ app.post('/api/cable/patrol', requireUser, console_, (req, res) => {
   res.status(out.created ? 201 : 200).json(out);
 });
 
+/* ── USB dock: automatic handover when a device is plugged in ──────────────
+   server/lib/dock.js watches the USB port; these routes are (a) the
+   dashboard's view and buttons, and (b) what the app on the device calls
+   through the cable (127.0.0.1 on the device = this laptop, via adb reverse). */
+const isLoopback = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+app.get('/api/dock', requireUser, console_, (_req, res) => res.json({ ...dock.status(), handovers: store.handovers(30), hub: HUB_NAME }));
+app.post('/api/dock/auto', requireUser, console_, (req, res) => {
+  store.setDockAuto(Boolean(req.body?.on), req.user);
+  io.to('console').emit('dock:device', { device: null, status: dock.status() });
+  res.json(dock.status());
+});
+app.post('/api/dock/:serial/sync', requireUser, console_, async (req, res) => {
+  try {
+    await dock.wake(req.params.serial);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+app.post('/api/dock/:serial/install', requireUser, console_, async (req, res) => {
+  try {
+    await dock.install(req.params.serial);
+    store.audit('dock.install', req.user, { serial: req.params.serial });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+/** The app on a docked device: a valid one-time dock key, arriving through the cable. */
+function requireDock(req, res, next) {
+  const d = isLoopback(req) ? dock.deviceForKey(req.get('x-dock-key')) : null;
+  if (!d) return res.status(401).json({ error: 'Dock link expired — unplug and plug the cable in again' });
+  req.dock = d;
+  next();
+}
+/** Storage and battery as the device reports them (src/guard/offline/health.ts) — numbers only. */
+function deviceHealth(h) {
+  if (!h || typeof h !== 'object') return null;
+  const n = (x, lo, hi) => (typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi ? x : undefined);
+  const out = {
+    storageFree: n(h.storageFree, 0, 1e13),
+    storageTotal: n(h.storageTotal, 1, 1e13),
+    batteryPct: n(h.batteryPct, 0, 100),
+    batteryTempC: n(h.batteryTempC, -40, 120),
+    charging: typeof h.charging === 'boolean' ? h.charging : undefined,
+    tickets: n(h.tickets, 0, 1e7),
+    archived: n(h.archived, 0, 1e7),
+    at: Date.now(),
+  };
+  return Object.values(out).some((v) => v !== undefined) ? out : null;
+}
+const dockGuard = (g) => (g && typeof g === 'object' ? { id: str(g.id, 40).toLowerCase(), name: str(g.name, 80) } : null);
+/* Hello: the app proves nothing yet — the LAPTOP proves it holds the key the
+   app was given (so another app on the device listening on the same port
+   cannot pose as the Hub and collect tickets). */
+app.post('/api/dock/device/hello', requireDock, (req, res) => {
+  const b = req.body ?? {};
+  const nonce = str(b.nonce, 128);
+  if (nonce.length < 16) return res.status(400).json({ error: 'nonce required' });
+  dock.hello(req.dock, {
+    label: str(b.label, 60),
+    guard: dockGuard(b.guard),
+    appVersion: str(b.appVersion, 30),
+    waiting: { tickets: Math.max(0, Math.trunc(num(b.waiting?.tickets) ?? 0)), patrols: Math.max(0, Math.trunc(num(b.waiting?.patrols) ?? 0)) },
+    health: deviceHealth(b.health),
+  });
+  const nk = b.noticeKey;
+  if (str(b.deviceId, 64) && nk && /^[0-9A-F]{8}$/.test(str(nk.kid, 8)) && nk.jwk?.kty === 'EC' && nk.jwk?.crv === 'P-256' && typeof nk.jwk.x === 'string' && typeof nk.jwk.y === 'string')
+    store.addNoticeKey(str(b.deviceId, 64), nk.kid, { kty: 'EC', crv: 'P-256', x: str(nk.jwk.x, 64), y: str(nk.jwk.y, 64) });
+  if (str(b.deviceId, 64)) {
+    const patch = { platform: 'Android', lastCable: Date.now() };
+    if (str(b.label, 60)) patch.label = str(b.label, 60);
+    if (str(b.appVersion, 20)) patch.appVersion = str(b.appVersion, 20);
+    const h = deviceHealth(b.health);
+    if (h) patch.health = h;
+    const d = store.touchDevice(str(b.deviceId, 64), patch);
+    io.to('console').emit('device:status', { device: d });
+  }
+  res.json({ proof: dock.proofFor(req.get('x-dock-key'), nonce), hub: HUB_NAME, serverTime: Date.now() });
+});
+/* What the device takes back: the fine schedule set on the dashboard, every
+   guard's active patrol routes, and the plate lists — repeat offenders (from
+   the records, as the online phones get them), the dashboard's watch list and
+   its exempt list — so the device warns at capture with no network. */
+app.get('/api/dock/device/pack', requireDock, (req, res) => {
+  const routes = {};
+  for (const r of store.routes()) if (r.active) (routes[r.guardId] ||= []).push(r);
+  // The signed-in guard's outlook and hotspots too, so the Patrol tab works on the device as on an online phone.
+  const user = req.dock.guard ? store.findUser(req.dock.guard.id) : null;
+  res.json({ ...fieldPack({ violations: store.violations() }, user), fines: store.fines(10), routes, ...devicePlateLists(), serverTime: Date.now() });
+});
+const PHOTO_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
+function writeDockPhoto(ph) {
+  if (!ph?.data) return null;
+  const ext = PHOTO_TYPES[ph.type] ?? '.jpg';
+  const buf = Buffer.from(String(ph.data), 'base64');
+  if (!buf.length || buf.length > 8 * 1024 * 1024) throw store.httpError(413, 'Photo too large');
+  const filename = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
+  const file = path.join(store.UPLOAD_DIR, filename);
+  fs.writeFileSync(file, buf);
+  return [{ filename, path: file }];
+}
+app.post('/api/dock/device/ticket', requireDock, (req, res) => {
+  const { payload: p, photos = {} } = req.body ?? {};
+  if (p?.t !== 'PPCABLE1' || !p.rec) return res.status(400).json({ error: 'Not a Park Patrol ticket' });
+  const files = {};
+  try {
+    for (const kind of ['vehicle', 'plate']) {
+      const f = writeDockPhoto(photos[kind]);
+      if (f) files[kind] = f;
+    }
+    const label = str(p.rec.deviceLabel, 60) || req.dock.label || 'the device';
+    const out = importCableTicket({ p, files, importedBy: { id: 'dock', name: 'USB dock', role: 'system' }, cableNote: `handed over automatically when ${label} was plugged in` });
+    dock.progress(req.dock, out.created ? 'created' : 'duplicate');
+    res.status(out.created ? 201 : 200).json(out.body);
+  } catch (e) {
+    Object.values(files).flat().forEach((f) => fs.rm(f.path, { force: true }, () => {}));
+    dock.progress(req.dock, 'failed');
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+app.post('/api/dock/device/patrol', requireDock, (req, res) => {
+  try {
+    const out = store.upsertPatrol(req.body?.rep ?? {}, 'cable', { id: 'dock', name: 'USB dock' });
+    dock.progress(req.dock, 'patrols');
+    io.to('console').emit('patrol:updated', { patrol: out.patrol });
+    res.status(out.created ? 201 : 200).json(out);
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+app.post('/api/dock/device/done', requireDock, (req, res) => {
+  dock.finish(req.dock, { archived: Math.trunc(num(req.body?.archived) ?? 0), failed: Math.trunc(num(req.body?.failed) ?? 0) });
+  res.json({ ok: true });
+});
+
 app.get('/api/stats', requireUser, console_, (_req, res) => res.json(store.stats()));
 app.get('/api/devices', requireUser, console_, (_req, res) => res.json({ devices: store.devices() }));
 
@@ -573,6 +729,110 @@ app.get('/api/export.csv', requireUser, console_, (req, res) => {
   res.set('Content-Type', 'text/csv; charset=utf-8');
   res.set('Content-Disposition', `attachment; filename="violations-${new Date().toISOString().slice(0, 10)}.csv"`);
   res.send(`﻿${[head.join(','), ...rows].join('\n')}`);
+});
+
+/* ── the laptop's data: disk space and backup to a USB drive ───────────── */
+app.get('/api/system/storage', requireUser, console_, async (_req, res) => {
+  res.json({ ...storageStatus({ dataDir: store.DATA_PATH, lastBackup: store.lastBackup() }), drives: await listDrives(store.DATA_PATH), job: backupJob() });
+});
+app.post('/api/system/backup', requireUser, console_, async (req, res) => {
+  const drives = await listDrives(store.DATA_PATH);
+  const drive = drives.find((d) => d.root === req.body?.root);
+  if (!drive) return res.status(400).json({ error: 'Choose a USB drive from the list (plug one in, then refresh)' });
+  try {
+    const actor = req.user;
+    const job = startBackup({ root: drive.root, dataDir: store.DATA_PATH, storeFile: store.STORE_PATH, hubName: HUB_NAME, flush: () => store.flushNow(), done: (r) => store.setLastBackup(r, actor) });
+    res.status(202).json({ job });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+app.get('/api/system/backup', requireUser, console_, (_req, res) => res.json({ job: backupJob() }));
+
+/* ── verify a printed notice (its QR code, typed by a USB scanner, pasted, or read from a photo) ── */
+app.post('/api/notices/verify', requireUser, console_, (req, res) => {
+  const r = verifyNotice(req.body?.text, store);
+  if (r.error) return res.status(400).json(r);
+  store.audit('notice.verify', req.user, { ref: r.ref, result: r.result });
+  res.json(r);
+});
+
+/* ── plate lists: exempt (do not fine) and watch (look out for) ─────────── */
+/** "AD 13 48217", "DXB-A-27654", or separate emirate/code/number → a plate, or null. */
+function parsePlate(input) {
+  let emirate = str(input?.emirate, 8).toUpperCase();
+  let code = str(input?.code, 4).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  let number = str(input?.number, 12).replace(/\D/g, '');
+  if (!number && input?.plate) {
+    const parts = String(input.plate).toUpperCase().split(/[\s\-_/|]+/).filter(Boolean);
+    if (parts.length && EMIRATES.some((e) => e.id === parts[0])) emirate = parts.shift();
+    number = (parts.pop() || '').replace(/\D/g, '');
+    code = (parts.join('') || '').replace(/[^A-Z0-9]/g, '').slice(0, 3);
+  }
+  if (!EMIRATES.some((e) => e.id === emirate)) emirate = 'AD';
+  if (!number || number.length > 6) return null;
+  return { emirate, code, number };
+}
+const isoDay = (x) => (/^\d{4}-\d{2}-\d{2}$/.test(String(x || '')) ? String(x) : null);
+function devicePlateLists() {
+  const lists = store.plateListsForDevice();
+  const listed = lists.watch.map((r) => ({ key: plateKey(r.plate), plate: r.plate, count: 0, last: r.addedAt, types: {}, escalation: r.reason ? `Watch list: ${r.reason}` : 'On the watch list', listed: r.reason || 'On the watch list' }));
+  const repeat = repeatOffenders(store.violations()).map((o) => ({ key: o.key, plate: o.plate, count: o.count, last: o.last, types: o.types, escalation: o.escalation }));
+  const byKey = new Map(repeat.map((o) => [o.key, o]));
+  for (const w of listed) byKey.set(w.key, byKey.has(w.key) ? { ...byKey.get(w.key), listed: w.listed } : w);
+  return {
+    watchlist: [...byKey.values()],
+    exempt: lists.exempt.map((r) => ({ key: plateKey(r.plate), plate: r.plate, reason: r.reason, until: r.until })),
+  };
+}
+app.get('/api/plate-lists', requireUser, console_, (_req, res) => res.json(store.plateLists()));
+app.post('/api/plate-lists/:list', requireUser, console_, (req, res) => {
+  const plate = parsePlate(req.body);
+  if (!plate) return res.status(400).json({ error: 'Enter the plate number (and emirate and code)' });
+  try {
+    const row = store.addPlateEntry(req.params.list, { plate, reason: str(req.body?.reason, 120), until: isoDay(req.body?.until) }, req.user);
+    io.to('console').emit('plates:changed', {});
+    res.status(201).json(row);
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+/* CSV: emirate,code,number,reason,until — or plate,reason,until ("AD 13 48217"). A header row is skipped. */
+app.post('/api/plate-lists/:list/import', requireUser, console_, (req, res) => {
+  const text = String(req.body?.csv ?? '');
+  if (text.length > 2_000_000) return res.status(413).json({ error: 'File too large' });
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const split = (l) => l.split(/[,;\t]/).map((c) => c.trim().replace(/^"|"$/g, ''));
+  const entries = [];
+  const skipped = [];
+  for (const [i, line] of lines.entries()) {
+    const c = split(line);
+    if (i === 0 && /emirate|plate|number/i.test(line) && !/\d{2,}/.test(c.join(''))) continue; // header
+    const plate = c.length >= 3 && /^\d+$/.test(c[2].replace(/\D/g, '') || 'x') && EMIRATES.some((e) => e.id === c[0].toUpperCase()) ? parsePlate({ emirate: c[0], code: c[1], number: c[2] }) : parsePlate({ plate: c[0] });
+    const rest = c.length >= 3 && plate && c[2].replace(/\D/g, '') === plate.number ? c.slice(3) : c.slice(1);
+    if (!plate) {
+      skipped.push(i + 1);
+      continue;
+    }
+    entries.push({ plate, reason: str(rest[0], 120), until: isoDay(rest[1]) });
+  }
+  if (!entries.length) return res.status(400).json({ error: 'No plates found. Use columns: emirate, code, number, reason, until (YYYY-MM-DD).' });
+  try {
+    const added = store.importPlateEntries(req.params.list, entries, req.user);
+    io.to('console').emit('plates:changed', {});
+    res.json({ added, skipped });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+app.delete('/api/plate-lists/:list/:key', requireUser, console_, (req, res) => {
+  try {
+    store.removePlateEntry(req.params.list, req.params.key, req.user);
+    io.to('console').emit('plates:changed', {});
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
 });
 
 /* ── intelligence ───────────────────────────────────────────────────────── */
@@ -764,6 +1024,14 @@ server.listen(PORT, HOST, () => {
     console.log(`${line}\n`);
   }
   if (OPEN_BROWSER) openBrowser(HUB_URL);
+  // Watch the USB port for guards' devices (laptop / Hub use; set PP_DOCK=0 to switch off).
+  void dock.start({
+    hubName: HUB_NAME,
+    hubPort: PORT,
+    getAuto: () => store.dockAuto(),
+    emit: (event, payload) => io.to('console').emit(event, payload),
+    onHandover: (h) => io.to('console').emit('dock:handover', { handover: store.addHandover(h) }),
+  });
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {

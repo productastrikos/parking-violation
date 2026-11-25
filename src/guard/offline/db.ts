@@ -13,7 +13,7 @@
  * for the upload.
  */
 import { openDB, type IDBPDatabase } from 'idb';
-import type { Plate, Gps, Severity } from '../../lib/api';
+import { NATIVE_APP, type Plate, type Gps, type Severity } from '../../lib/api';
 import type { Notice } from '../../lib/notice';
 
 /** One print, as the server's accountability log records it. */
@@ -62,6 +62,13 @@ export interface LocalRecord {
   firstNotice?: Notice;
   /** When this ticket was last saved as a picture for the laptop (USB-cable handover). Local only. */
   cableExportedAt?: number;
+  /** USB dock: when the laptop (Hub) confirmed it has this ticket. From then on the ticket is
+   *  ARCHIVED on the device — kept with its photos, never deleted, no longer sent. */
+  archivedAt?: number;
+  /** Which laptop confirmed it. */
+  archivedBy?: string;
+  /** The fine reached the laptop too (a fine issued after the ticket was handed over goes at the next connection). */
+  hubFineAt?: number;
 }
 
 /** A change to a record, queued like a record so it works offline:
@@ -256,11 +263,13 @@ export async function nextSeq(): Promise<number> {
   return n + 1;
 }
 
-/** Synced records older than this are trimmed from the phone (the server keeps them). */
+/** Synced records older than this are trimmed from the phone (the server keeps them).
+ *  Never in the Android app (cable handover) and never an ARCHIVED ticket: those stay on the device. */
 export async function pruneSynced(keepDays = 7) {
+  if (NATIVE_APP) return;
   const cutoff = Date.now() - keepDays * 86_400_000;
   const d = await db();
   const tx = d.transaction('records', 'readwrite');
-  for (const r of (await tx.store.getAll()) as LocalRecord[]) if (r.syncState === 'synced' && r.capturedAt < cutoff) await tx.store.delete(r.id);
+  for (const r of (await tx.store.getAll()) as LocalRecord[]) if (r.syncState === 'synced' && !r.archivedAt && r.capturedAt < cutoff) await tx.store.delete(r.id);
   await tx.done;
 }

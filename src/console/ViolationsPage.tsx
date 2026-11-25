@@ -10,7 +10,7 @@
  * the fines but stay here under "Voided", with who, when and why.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Download, Eye, Flag, Pencil, Search, Sparkles, WifiOff, X, ArrowDown, ArrowUp, Gavel, CheckCheck, Ban, Printer, ReceiptText } from 'lucide-react';
+import { Download, Eye, Flag, Pencil, Search, Sparkles, WifiOff, X, ArrowDown, ArrowUp, Gavel, CheckCheck, Ban, Printer, ReceiptText, ShieldCheck, ScanLine } from 'lucide-react';
 import { AREAS, STATUSES, VIOLATION_TYPES, areaOf, emirateOf, fmtDate, fmtTime, typeOf, type Violation } from '../lib/api';
 import { PlateChip } from '../lib/ui';
 import { plateKey } from '../../shared/intel.js';
@@ -18,6 +18,8 @@ import type { Live } from './useLive';
 import type { Nav } from './ConsoleApp';
 import { StatusChip, TypeCell, useToast } from './parts';
 import { FinesModal } from './Notices';
+import { PlateListsModal } from './PlateLists';
+import { VerifyNoticeModal } from './VerifyNotice';
 import { fmtAed } from '../lib/notice';
 
 export interface ViolationQuery {
@@ -33,6 +35,8 @@ type NoticeFilter = 'all' | 'printed' | 'unprinted' | 'reprinted';
 
 export default function ViolationsPage({ live, nav, query, role }: { live: Live; nav: Nav; query: ViolationQuery | null; role: string }) {
   const [finesOpen, setFinesOpen] = useState(false);
+  const [listsOpen, setListsOpen] = useState(false);
+  const [verifyOpen, setVerifyOpen] = useState(false);
   const [notice, setNotice] = useState<NoticeFilter>('all');
   const toast = useToast();
   const [q, setQ] = useState('');
@@ -289,6 +293,12 @@ export default function ViolationsPage({ live, nav, query, role }: { live: Live;
               <button className="btn btn-sm" onClick={() => setFinesOpen(true)}>
                 <ReceiptText size={14} /> Fine schedule
               </button>
+              <button className="btn btn-sm" onClick={() => setListsOpen(true)}>
+                <ShieldCheck size={14} /> Plate lists
+              </button>
+              <button className="btn btn-sm" onClick={() => setVerifyOpen(true)}>
+                <ScanLine size={14} /> Verify notice
+              </button>
               <button className="btn btn-sm" onClick={() => exportCsv(filtered)} disabled={!filtered.length}>
                 <Download size={14} /> Export {filtered.length}
               </button>
@@ -428,6 +438,17 @@ export default function ViolationsPage({ live, nav, query, role }: { live: Live;
         )}
       </section>
       {finesOpen && <FinesModal live={live} role={role} onClose={() => setFinesOpen(false)} />}
+      {listsOpen && <PlateListsModal live={live} onClose={() => setListsOpen(false)} />}
+      {verifyOpen && (
+        <VerifyNoticeModal
+          live={live}
+          onClose={() => setVerifyOpen(false)}
+          onOpen={(id) => {
+            setVerifyOpen(false);
+            nav.openRecord(id);
+          }}
+        />
+      )}
     </>
   );
 }

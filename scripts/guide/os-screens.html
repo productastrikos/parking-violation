@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Park Patrol guide — phone and computer screens</title>
+<!--
+  Drawings of the phone and computer screens the guide talks about but the app
+  cannot screenshot itself (Windows Explorer, the iPhone "Trust" question, the
+  Android USB menu, Image Capture …). scripts/guide-shots.mjs opens this page
+  once per figure (#figure-id) and saves it, with the [data-mark] elements
+  ringed and numbered, as scripts/guide/shots/os-<id>.jpg.
+-->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e9ebef; font-family: "Segoe UI", -apple-system, "SF Pro Text", Roboto, system-ui, sans-serif; color: #1c1c1e; }
+  .fig { display: none; padding: 26px; gap: 30px; align-items: flex-start; background: #e9ebef; width: max-content; }
+  .fig.on { display: flex; }
+  .col { display: grid; gap: 10px; justify-items: center; }
+  .step { font: 700 14px/1 system-ui, sans-serif; color: #3a3a3c; }
+
+  /* ── phones ── */
+  .phone { width: 300px; height: 630px; border-radius: 42px; background: #1b1b1d; padding: 11px; box-shadow: 0 10px 28px rgba(0,0,0,.28); }
+  .scr { position: relative; width: 100%; height: 100%; border-radius: 32px; overflow: hidden; background: #f2f2f7; }
+  .sb { height: 40px; display: flex; justify-content: space-between; align-items: center; padding: 0 24px; font-weight: 600; font-size: 14px; }
+  .dim { position: absolute; inset: 0; background: rgba(0,0,0,.38); }
+  .ios-alert { position: absolute; left: 34px; right: 34px; top: 200px; background: rgba(245,245,247,.97); border-radius: 14px; text-align: center; overflow: hidden; }
+  .ios-alert h4 { margin: 18px 16px 6px; font-size: 16px; }
+  .ios-alert p { margin: 0 16px 16px; font-size: 13px; color: #3a3a3c; line-height: 1.35; }
+  .ios-alert .btns { display: flex; border-top: 1px solid #c6c6c8; }
+  .ios-alert .btns span { flex: 1; padding: 12px 0; color: #0a84ff; font-size: 16px; }
+  .ios-alert .btns span + span { border-left: 1px solid #c6c6c8; }
+  .ios-alert .btns .b { font-weight: 600; }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; background: #f2f2f7; border-radius: 14px 14px 0 0; padding: 14px 12px 26px; }
+  .sheet .head { display: flex; gap: 10px; align-items: center; padding: 4px 6px 12px; border-bottom: 1px solid #d1d1d6; }
+  .thumb { width: 44px; height: 56px; border-radius: 6px; background: linear-gradient(#20263a 0 22%, #fff 22%); border: 1px solid #c7c7cc; }
+  .list { background: #fff; border-radius: 11px; margin-top: 12px; }
+  .list div { display: flex; justify-content: space-between; align-items: center; padding: 13px 14px; font-size: 15px; border-bottom: 1px solid #e5e5ea; }
+  .list div:last-child { border-bottom: 0; }
+  .ico { width: 20px; height: 20px; border: 2px solid #1c1c1e; border-radius: 5px; }
+  .apps { display: flex; gap: 14px; padding: 14px 6px 4px; }
+  .apps i { width: 52px; height: 52px; border-radius: 13px; background: #d1d1d6; display: block; }
+  .chrome-bar { margin: 6px 10px; height: 40px; border-radius: 20px; background: #e4e4e9; display: flex; align-items: center; padding: 0 8px 0 14px; gap: 8px; font-size: 13px; }
+  .chrome-bar .url { flex: 1; color: #3a3a3c; white-space: nowrap; overflow: hidden; }
+  .share-ico { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; }
+  .page-mock { margin: 10px; height: 470px; border-radius: 14px; background: #1e1e22; color: #fff; padding: 16px; font-size: 13px; }
+  .page-mock b { display: block; font-size: 18px; margin: 30px 0 8px; }
+  .nav-bar { position: absolute; left: 0; right: 0; top: 0; height: 52px; display: flex; justify-content: space-between; align-items: center; padding: 0 20px; background: #f2f2f7; font-size: 13.5px; }
+  .nav-bar .add { color: #0a84ff; font-weight: 600; }
+
+  /* android */
+  .and { background: #fbfbfd; font-family: Roboto, "Segoe UI", system-ui, sans-serif; }
+  .and-dialog { position: absolute; left: 22px; right: 22px; top: 190px; background: #fff; border-radius: 24px; padding: 22px 22px 14px; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+  .and-dialog h4 { margin: 0 0 10px; font-size: 18px; font-weight: 500; }
+  .and-dialog p { margin: 0 0 16px; font-size: 14px; color: #44474f; line-height: 1.4; }
+  .and-btns { display: flex; justify-content: flex-end; gap: 22px; color: #3f51b5; font-weight: 600; font-size: 14px; padding: 6px 4px; }
+  .and-btns span { padding: 6px 8px; border-radius: 16px; }
+  .notif { margin: 12px 10px; background: #fff; border-radius: 20px; padding: 14px 16px; box-shadow: 0 1px 3px rgba(0,0,0,.12); font-size: 13px; }
+  .notif .app { font-size: 11px; color: #5f6368; margin-bottom: 4px; }
+  .notif b { font-size: 14px; font-weight: 500; display: block; }
+  .qs { display: flex; gap: 10px; padding: 10px 14px; }
+  .qs i { flex: 1; height: 54px; border-radius: 18px; background: #dfe3eb; display: block; }
+  .and-h { padding: 18px 20px 8px; font-size: 22px; }
+  .and-sub { padding: 8px 20px; font-size: 13px; color: #3f51b5; font-weight: 600; }
+  .radio { display: flex; gap: 16px; align-items: center; padding: 13px 20px; font-size: 15px; }
+  .radio i { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #5f6368; display: block; flex: none; }
+  .radio.on i { border-color: #3f51b5; box-shadow: inset 0 0 0 4px #fff, inset 0 0 0 10px #3f51b5; }
+  .toggle-row { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; font-size: 15px; }
+  .tgl { width: 50px; height: 28px; border-radius: 14px; background: #3f51b5; position: relative; }
+  .tgl::after { content: ''; position: absolute; right: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; background: #fff; }
+  .app-ico { width: 64px; height: 64px; border-radius: 16px; background: #6b5bd6; display: grid; place-items: center; color: #fff; font: 700 20px system-ui; margin: 0 auto 12px; }
+
+  /* ── computer windows ── */
+  .win { width: 900px; background: #fff; border: 1px solid #b9bcc2; border-radius: 9px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,.18); font-size: 14px; }
+  .win.narrow { width: 640px; }
+  .titlebar { height: 38px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; background: #f3f3f3; font-size: 13px; }
+  .titlebar .ctl { letter-spacing: 18px; color: #555; }
+  .addr { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #e3e3e3; background: #fbfbfb; }
+  .addr .path { flex: 1; border: 1px solid #cfcfcf; border-radius: 5px; padding: 6px 10px; font-size: 13px; white-space: nowrap; }
+  .addr .path b { font-weight: 600; }
+  .explorer { display: grid; grid-template-columns: 210px 1fr; min-height: 330px; }
+  .navpane { border-right: 1px solid #e6e6e6; padding: 10px 6px; font-size: 13px; }
+  .navpane div { padding: 6px 10px; border-radius: 5px; display: flex; gap: 8px; align-items: center; }
+  .navpane .in1 { padding-left: 26px; }
+  .navpane .sel { background: #dfeeff; }
+  .files { padding: 6px 0; }
+  .row { display: grid; grid-template-columns: 1fr 190px 120px; padding: 7px 16px; align-items: center; gap: 8px; }
+  .row.h { color: #666; font-size: 12px; border-bottom: 1px solid #eee; }
+  .row.sel { background: #cce4ff; }
+  .fi { display: flex; gap: 10px; align-items: center; }
+  .folder { width: 20px; height: 15px; border-radius: 2px; background: #f4c14d; position: relative; flex: none; }
+  .folder::before { content: ''; position: absolute; left: 0; top: -3px; width: 9px; height: 4px; border-radius: 2px 2px 0 0; background: #e7ad30; }
+  .doc { width: 15px; height: 19px; border: 1.5px solid #6b7280; border-radius: 2px; background: #fff; flex: none; }
+  .bat { width: 18px; height: 16px; border-radius: 3px; background: #2b2b2b; color: #fff; font: 700 9px/16px monospace; text-align: center; flex: none; }
+  .png { width: 18px; height: 18px; border-radius: 2px; background: linear-gradient(135deg, #7ab6ff, #2d6cdf); flex: none; }
+  .grid-files { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; padding: 16px; align-content: start; align-items: start; }
+  .tile { text-align: center; font-size: 11.5px; padding: 8px 4px; border-radius: 5px; }
+  .tile.sel { background: #cce4ff; outline: 1px solid #99c9ff; }
+  .tile .pic { height: 92px; border-radius: 4px; margin: 0 auto 6px; width: 68px; border: 1px solid #c9c9c9; background: linear-gradient(#1f2a44 0 20%, #fff 20% 60%, #d7dbe2 60%); }
+  .tile .pic.photo { width: 92px; height: 68px; background: linear-gradient(135deg, #8aa2b7, #3e5266); }
+  .console { width: 760px; background: #0c0c0c; color: #e6e6e6; font: 14px/1.5 Consolas, "Cascadia Mono", monospace; border-radius: 8px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
+  .console .titlebar { background: #1f1f1f; color: #ddd; }
+  .console pre { margin: 0; padding: 14px 18px 22px; white-space: pre; }
+  .ss { width: 470px; background: #1d63c1; color: #fff; padding: 26px 30px 22px; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
+  .ss h3 { margin: 0 0 16px; font-size: 26px; font-weight: 300; }
+  .ss p { font-size: 14px; line-height: 1.45; margin: 0 0 12px; }
+  .ss .link { text-decoration: underline; font-size: 14px; display: inline-block; padding: 2px 4px; }
+  .ss .btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 40px; }
+  .ss .btns span { border: 2px solid #fff; padding: 6px 22px; font-size: 14px; }
+  .mac { width: 820px; background: #f6f6f6; border: 1px solid #c4c4c4; border-radius: 11px; overflow: hidden; box-shadow: 0 12px 32px rgba(0,0,0,.2); font-family: -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif; font-size: 13px; }
+  .mac .tl { height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #ececec; border-bottom: 1px solid #d5d5d5; }
+  .mac .tl i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .mac .tl b { flex: 1; text-align: center; font-weight: 600; margin-right: 52px; }
+  .mac-body { display: grid; grid-template-columns: 200px 1fr; min-height: 360px; }
+  .mac-side { background: #e8e8ea; padding: 12px 8px; }
+  .mac-side .lbl { font-size: 11px; color: #8a8a8e; font-weight: 600; padding: 8px 10px 4px; }
+  .mac-side div.item { padding: 6px 10px; border-radius: 6px; }
+  .mac-side .sel { background: #d0d0d6; font-weight: 600; }
+  .mac-main { background: #fff; padding: 18px 22px; }
+  .mac-btn { display: inline-block; padding: 4px 14px; border-radius: 6px; background: #fff; border: 1px solid #c6c6c8; font-size: 13px; }
+  .mac-btn.blue { background: #0a84ff; color: #fff; border-color: #0a84ff; }
+  .mac-bottom { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-top: 1px solid #ddd; background: #f6f6f6; }
+  .mac-select { border: 1px solid #c6c6c8; border-radius: 6px; padding: 3px 26px 3px 10px; background: #fff; }
+  .pane-h { font-weight: 600; padding: 8px 12px; background: #eef0f3; border-bottom: 1px solid #ddd; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; min-height: 300px; }
+  .two > div + div { border-left: 1px solid #ddd; }
+  .arrow { position: absolute; font: 700 40px/1 system-ui; color: #ff3b30; }
+</style>
+</head>
+<body>
+
+<!-- How it works: phone → pictures → cable → laptop -->
+<section class="fig" id="overview" style="align-items:center;gap:18px">
+  <div class="col"><div class="phone" style="width:190px;height:380px;border-radius:30px;padding:8px"><div class="scr" style="border-radius:23px;background:#1e1e22;color:#fff;padding:46px 14px 0;font-size:12px;text-align:center"><div style="font-weight:700;font-size:14px;margin-bottom:12px">Park Patrol</div><div style="background:#2b2b31;border-radius:10px;padding:10px;margin-bottom:8px">Record a violation</div><div style="background:#2b2b31;border-radius:10px;padding:10px;margin-bottom:8px">Issue the fine</div><div style="background:#6b5bd6;border-radius:10px;padding:10px">Send to laptop by cable</div></div></div><div class="step">1 · Phone — no internet</div></div>
+  <div style="font:700 34px system-ui;color:#6b5bd6">→</div>
+  <div class="col"><div style="display:flex;gap:8px"><div class="thumb" style="width:70px;height:96px"></div><div class="thumb" style="width:70px;height:96px"></div></div><div class="step" style="max-width:170px;text-align:center">2 · Each ticket becomes a picture with a code</div></div>
+  <div style="font:700 34px system-ui;color:#6b5bd6">→</div>
+  <div class="col"><div style="width:120px;height:120px;border-radius:50%;background:#fff;display:grid;place-items:center;font:700 15px system-ui;box-shadow:0 4px 14px rgba(0,0,0,.15)">USB cable</div><div class="step">3 · Plug in</div></div>
+  <div style="font:700 34px system-ui;color:#6b5bd6">→</div>
+  <div class="col"><div class="win" style="width:300px"><div class="titlebar"><span>Park Patrol — laptop</span></div><div style="padding:18px;font-size:13px"><span class="mac-btn blue" style="background:#6b5bd6;border-color:#6b5bd6">Receive from phone</span><div style="margin-top:14px;color:#2e7d32;font-weight:600">✓ 2 tickets imported</div><div style="color:#666">Fine AED 200.00 · By cable</div></div></div><div class="step">4 · Laptop — no internet</div></div>
+</section>
+
+<!-- Windows: the laptop folder -->
+<section class="fig" id="win-folder">
+  <div class="win">
+    <div class="titlebar"><span>📁 Laptop - Windows</span><span class="ctl">—☐✕</span></div>
+    <div class="addr"><span>←  →  ↑</span><div class="path">ParkPatrol-Demo  ›  <b>Laptop - Windows</b></div></div>
+    <div class="files">
+      <div class="row h"><span>Name</span><span>Type</span><span>Size</span></div>
+      <div class="row"><span class="fi"><i class="folder"></i>app</span><span>File folder</span><span></span></div>
+      <div class="row"><span class="fi"><i class="folder"></i>data</span><span>File folder</span><span></span></div>
+      <div class="row"><span class="fi"><i class="folder"></i>runtime</span><span>File folder</span><span></span></div>
+      <div class="row"><span class="fi"><i class="bat">BAT</i>Reset demo data</span><span>Windows Batch File</span><span>1 KB</span></div>
+      <div class="row sel" data-mark="1"><span class="fi"><i class="bat">BAT</i><b>Start Park Patrol</b></span><span>Windows Batch File</span><span>1 KB</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- Windows: SmartScreen (only sometimes) -->
+<section class="fig" id="win-smartscreen">
+  <div class="col"><div class="step">If you see this</div>
+    <div class="ss"><h3>Windows protected your PC</h3><p>Microsoft Defender SmartScreen prevented an unrecognised app from starting. Running this app might put your PC at risk.</p><span class="link" data-mark="1">More info</span><div class="btns"><span>Don't run</span></div></div>
+  </div>
+  <div class="col"><div class="step">then</div>
+    <div class="ss"><h3>Windows protected your PC</h3><p>Microsoft Defender SmartScreen prevented an unrecognised app from starting. Running this app might put your PC at risk.</p><p>App: Start Park Patrol.bat<br>Publisher: Unknown publisher</p><div class="btns"><span data-mark="2">Run anyway</span><span>Don't run</span></div></div>
+  </div>
+</section>
+
+<!-- Windows / Mac: the window that must stay open -->
+<section class="fig" id="laptop-console">
+  <div class="console">
+    <div class="titlebar"><span>Start Park Patrol</span><span class="ctl">—☐✕</span></div>
+<pre>
+  +----------------------------------------------------------+
+  |  Park Patrol laptop is running - no internet needed.     |
+  |  Dashboard: http://localhost:4357                        |
+  |  Sign in:   supervisor / Astrikos2026                    |
+  |  <span data-mark="1">Keep this window open. Close it to stop Park Patrol.</span>    |
+  +----------------------------------------------------------+
+</pre>
+  </div>
+</section>
+
+<!-- Mac: Open Anyway -->
+<section class="fig" id="mac-open-anyway">
+  <div class="mac">
+    <div class="tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><b>Privacy &amp; Security</b></div>
+    <div class="mac-body">
+      <div class="mac-side"><div class="item">General</div><div class="item">Appearance</div><div class="item">Notifications</div><div class="item">Focus</div><div class="item sel" data-mark="1">Privacy &amp; Security</div><div class="item">Desktop &amp; Dock</div><div class="item">Displays</div></div>
+      <div class="mac-main">
+        <div style="font-weight:600;font-size:15px;margin-bottom:14px">Security</div>
+        <div style="padding:14px;border:1px solid #ddd;border-radius:10px;display:flex;justify-content:space-between;align-items:center;gap:20px">
+          <span>“Start Park Patrol.command” was blocked to protect your Mac.</span>
+          <span class="mac-btn" data-mark="2">Open Anyway</span>
+        </div>
+        <div style="margin-top:22px;color:#8a8a8e">Then confirm with <b style="color:#1c1c1e">Open Anyway</b> and your Mac password (or Touch ID) once.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Android: install the APK -->
+<section class="fig" id="android-install">
+  <div class="col"><div class="step">1 · Tap ParkPatrol.apk in Files</div>
+    <div class="phone"><div class="scr and"><div class="sb"><span>9:41</span><span>▴ ▮</span></div>
+      <div class="and-h">Download</div>
+      <div class="notif" data-mark="1" style="display:flex;gap:12px;align-items:center"><i class="app-ico" style="width:40px;height:40px;font-size:13px;margin:0">APK</i><span><b>ParkPatrol.apk</b>25 MB · just now</span></div>
+    </div></div>
+  </div>
+  <div class="col"><div class="step">2 · Allow installing (first time only)</div>
+    <div class="phone"><div class="scr and"><div class="sb"><span>9:41</span><span>▴ ▮</span></div>
+      <div class="and-h">Install unknown apps</div>
+      <div style="padding:6px 20px;display:flex;gap:12px;align-items:center"><i class="app-ico" style="width:40px;height:40px;font-size:12px;margin:0;background:#1a73e8">Files</i><b>Files</b></div>
+      <div class="toggle-row" data-mark="2"><span>Allow from this source</span><span class="tgl"></span></div>
+      <div style="padding:6px 20px;font-size:13px;color:#5f6368">Then press Back.</div>
+    </div></div>
+  </div>
+  <div class="col"><div class="step">3 · Install</div>
+    <div class="phone"><div class="scr and"><div class="sb"><span>9:41</span><span>▴ ▮</span></div><div class="dim"></div>
+      <div class="and-dialog" style="text-align:center"><div class="app-ico">PP</div><h4>Park Patrol</h4><p>Do you want to install this app?</p><div class="and-btns"><span>Cancel</span><span data-mark="3">Install</span></div></div>
+    </div></div>
+  </div>
+</section>
+
+<!-- SUNMI / Android: switch on USB debugging (once per device) -->
+<section class="fig" id="android-debugging">
+  <div class="col"><div class="step">1 · Settings → About → tap Build number 7 times</div>
+    <div class="phone"><div class="scr and"><div class="sb"><span>9:41</span><span>▴ ▮</span></div>
+      <div class="and-h">About device</div>
+      <div class="toggle-row"><span>Model<br><small style="color:#5f6368">SUNMI V3e</small></span></div>
+      <div class="toggle-row"><span>Android version<br><small style="color:#5f6368">11</small></span></div>
+      <div class="toggle-row" data-mark="1"><span>Build number<br><small style="color:#5f6368">SUNMI OS 4.0 …</small></span><span style="font-size:12px;color:#3f51b5">× 7</span></div>
+      <div style="margin:18px 20px;padding:10px 14px;background:#323232;color:#fff;border-radius:8px;font-size:13px">You are now a developer!</div>
+    </div></div>
+  </div>
+  <div class="col"><div class="step">2 · Settings → System → Developer options</div>
+    <div class="phone"><div class="scr and"><div class="sb"><span>9:41</span><span>▴ ▮</span></div>
+      <div class="and-h">Developer options</div>
+      <div class="toggle-row"><span>Use developer options</span><span class="tgl"></span></div>
+      <div class="and-sub">DEBUGGING</div>
+      <div class="toggle-row" data-mark="2"><span>USB debugging<br><small style="color:#5f6368">Debug mode when USB is connected</small></span><span class="tgl"></span></div>
+    </div></div>
+  </div>
+  <div class="col"><div class="step">3 · Allow USB debugging? → OK</div>
+    <div class="phone"><div class="scr and"><div class="sb"><span>9:41</span><span>▴ ▮</span></div><div class="dim"></div>
+      <div class="and-dialog"><h4>Allow USB debugging?</h4><p>USB debugging is intended for development purposes only…</p><div class="and-btns"><span>Cancel</span><span data-mark="3">OK</span></div></div>
+    </div></div>
+  </div>
+</section>
+
+<!-- SUNMI / Android: the first plug-in into a laptop -->
+<section class="fig" id="android-allow-usb">
+  <div class="col"><div class="step">The first time on each laptop</div>
+    <div class="phone"><div class="scr and"><div class="sb"><span>9:41</span><span>▴ ▮</span></div><div class="dim"></div>
+      <div class="and-dialog" style="top:170px"><h4>Allow USB debugging?</h4><p>The computer's RSA key fingerprint is:<br><span style="font-family:monospace;font-size:12px">4B:3F:A8:…:9C:21</span></p>
+        <div class="toggle-row" data-mark="1" style="padding:6px 0 14px;justify-content:flex-start;gap:12px"><span style="width:20px;height:20px;border-radius:4px;background:#3f51b5;color:#fff;font:700 14px/20px system-ui;text-align:center">✓</span><span>Always allow from this computer</span></div>
+        <div class="and-btns"><span>Cancel</span><span data-mark="2">Allow</span></div></div>
+    </div></div>
+  </div>
+</section>
+
+<!-- Plug in, and everything goes by itself -->
+<section class="fig" id="dock-overview" style="align-items:center;gap:22px">
+  <div class="col"><div class="step">SUNMI device (no Wi-Fi, no Bluetooth)</div>
+    <div class="phone" style="width:220px;height:460px"><div class="scr and" style="display:grid;place-items:center;text-align:center;padding:20px">
+      <div><div class="app-ico">PP</div><b style="font-size:16px">Handed over</b><div style="font-size:13px;color:#5f6368;margin-top:6px">14 tickets sent.<br>They stay here under Archived.</div></div>
+    </div></div>
+  </div>
+  <div class="col" style="gap:6px;text-align:center">
+    <div style="font:700 15px system-ui;color:#4b3fa8">USB cable</div>
+    <div style="width:220px;height:6px;border-radius:3px;background:#4b3fa8"></div>
+    <div style="font-size:13px;color:#3a3a3c;max-width:220px">Tickets, photos, fines and patrol reports →<br>← fines and patrol routes</div>
+  </div>
+  <div class="col"><div class="step">The laptop (Park Patrol running)</div>
+    <div class="win narrow" style="width:420px"><div class="titlebar"><span>Park Patrol</span><span class="ctl">–□×</span></div>
+      <div style="padding:22px;font-size:14px;line-height:1.5"><b style="font-size:16px">Received from SUNMI V3e</b><br>14 tickets · 3 fines · 1 patrol report<br><span style="color:#5f6368">All stored on this laptop. Nothing is ever removed by age.</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- Android: USB → File transfer -->
+<section class="fig" id="android-usb">
+  <div class="col"><div class="step">1 · Swipe down, tap the USB notice</div>
+    <div class="phone"><div class="scr and" style="background:#e8ebf2"><div class="sb"><span>9:41</span><span>▴ ▮</span></div>
+      <div class="qs"><i></i><i></i><i></i><i></i></div>
+      <div class="notif" data-mark="1"><div class="app">Android System</div><b>Charging this device via USB</b>Tap for more options.</div>
+      <div class="notif"><div class="app">Park Patrol</div><b>2 pictures saved</b>Pictures › ParkPatrol</div>
+    </div></div>
+  </div>
+  <div class="col"><div class="step">2 · Choose File transfer</div>
+    <div class="phone"><div class="scr and"><div class="sb"><span>9:41</span><span>▴ ▮</span></div>
+      <div class="and-h">USB Preferences</div>
+      <div class="and-sub">USE USB FOR</div>
+      <div class="radio on" data-mark="2"><i></i>File transfer / Android Auto</div>
+      <div class="radio"><i></i>USB tethering</div>
+      <div class="radio"><i></i>MIDI</div>
+      <div class="radio"><i></i>PTP</div>
+      <div class="radio"><i></i>No data transfer</div>
+    </div></div>
+  </div>
+</section>
+
+<!-- iPhone: Chrome → Add to Home Screen -->
+<section class="fig" id="iphone-add-home">
+  <div class="col"><div class="step">1 · In Chrome, tap Share</div>
+    <div class="phone"><div class="scr" style="background:#fff"><div class="sb"><span>9:41</span><span>▴ ▮</span></div>
+      <div class="chrome-bar"><span>🔒</span><span class="url">parking.astrikos.xyz:8443/app</span><span class="share-ico" data-mark="1">⇪</span></div>
+      <div class="page-mock">Park Patrol<b>Sign in</b>Username · Password</div>
+    </div></div>
+  </div>
+  <div class="col"><div class="step">2 · Add to Home Screen</div>
+    <div class="phone"><div class="scr"><div class="sb"><span>9:41</span><span>▴ ▮</span></div><div class="dim"></div>
+      <div class="sheet"><div class="head"><div class="thumb"></div><div><b>Park Patrol</b><div style="font-size:12px;color:#6c6c70">parking.astrikos.xyz</div></div></div>
+        <div class="list"><div>Copy <span class="ico"></span></div><div>Add to Reading List <span class="ico"></span></div><div data-mark="2"><b>Add to Home Screen</b> <span class="ico"></span></div><div>Find on Page <span class="ico"></span></div></div></div>
+    </div></div>
+  </div>
+  <div class="col"><div class="step">3 · Add</div>
+    <div class="phone"><div class="scr"><div class="sb"><span>9:41</span><span>▴ ▮</span></div>
+      <div class="nav-bar" style="top:40px"><span style="color:#0a84ff">Cancel</span><b>Add to Home Screen</b><span class="add" data-mark="3">Add</span></div>
+      <div style="margin:110px 14px 0;background:#fff;border-radius:11px;padding:14px;display:flex;gap:12px;align-items:center"><i class="app-ico" style="width:52px;height:52px;margin:0;font-size:16px">PP</i><div><b>Park Patrol</b><div style="font-size:12px;color:#6c6c70">parking.astrikos.xyz:8443</div></div></div>
+    </div></div>
+  </div>
+</section>
+
+<!-- iPhone: share sheet → Save Images -->
+<section class="fig" id="iphone-save-images">
+  <div class="phone"><div class="scr"><div class="sb"><span>9:41</span><span>▴ ▮</span></div><div class="dim"></div>
+    <div class="sheet"><div class="head"><div class="thumb"></div><div class="thumb"></div><div><b>2 Photos</b><div style="font-size:12px;color:#6c6c70">Options ›</div></div></div>
+      <div class="apps"><i></i><i></i><i></i><i></i></div>
+      <div class="list"><div>Copy <span class="ico"></span></div><div data-mark="1"><b>Save 2 Images</b> <span class="ico"></span></div><div>Save to Files <span class="ico"></span></div><div>Print <span class="ico"></span></div></div></div>
+  </div></div>
+</section>
+
+<!-- iPhone: Trust / Allow -->
+<section class="fig" id="iphone-trust">
+  <div class="col"><div class="step">You may see this …</div>
+    <div class="phone"><div class="scr" style="background:linear-gradient(#5b6b8c,#2c3445)"><div class="sb" style="color:#fff"><span>9:41</span><span>▴ ▮</span></div><div class="dim"></div>
+      <div class="ios-alert"><h4>Trust This Computer?</h4><p>Your settings and data will be accessible from this computer when connected.</p><div class="btns"><span class="b" data-mark="1">Trust</span><span>Don't Trust</span></div></div>
+    </div></div>
+  </div>
+  <div class="col"><div class="step">… or this</div>
+    <div class="phone"><div class="scr" style="background:linear-gradient(#5b6b8c,#2c3445)"><div class="sb" style="color:#fff"><span>9:41</span><span>▴ ▮</span></div><div class="dim"></div>
+      <div class="ios-alert"><h4>Allow this device to access photos and videos?</h4><p>&nbsp;</p><div class="btns"><span>Don't Allow</span><span class="b" data-mark="1">Allow</span></div></div>
+    </div></div>
+  </div>
+</section>
+
+<!-- Windows: iPhone pictures in File Explorer -->
+<section class="fig" id="win-explorer-iphone">
+  <div class="win">
+    <div class="titlebar"><span>📁 202611__</span><span class="ctl">—☐✕</span></div>
+    <div class="addr"><span>←  →  ↑</span><div class="path" data-mark="2">This PC  ›  Apple iPhone  ›  Internal Storage  ›  DCIM  ›  <b>202611__</b></div></div>
+    <div class="explorer">
+      <div class="navpane"><div>🏠 Home</div><div>🖥 Desktop</div><div>⬇ Downloads</div><div>💻 This PC</div><div class="in1">💽 Local Disk (C:)</div><div class="in1 sel" data-mark="1">📱 Apple iPhone</div></div>
+      <div class="grid-files" data-mark="3">
+        <div class="tile sel"><div class="pic"></div>IMG_0731.PNG</div>
+        <div class="tile sel"><div class="pic"></div>IMG_0732.PNG</div>
+        <div class="tile sel"><div class="pic"></div>IMG_0733.PNG</div>
+        <div class="tile sel"><div class="pic photo"></div>IMG_0729.JPG</div>
+        <div class="tile sel"><div class="pic photo"></div>IMG_0730.JPG</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Windows: Android pictures in File Explorer -->
+<section class="fig" id="win-explorer-android">
+  <div class="win">
+    <div class="titlebar"><span>📁 ParkPatrol</span><span class="ctl">—☐✕</span></div>
+    <div class="addr"><span>←  →  ↑</span><div class="path" data-mark="2">This PC  ›  Galaxy A54  ›  Internal storage  ›  Pictures  ›  <b>ParkPatrol</b></div></div>
+    <div class="explorer">
+      <div class="navpane"><div>🏠 Home</div><div>🖥 Desktop</div><div>⬇ Downloads</div><div>💻 This PC</div><div class="in1">💽 Local Disk (C:)</div><div class="in1 sel" data-mark="1">📱 Galaxy A54</div></div>
+      <div class="files" data-mark="3">
+        <div class="row h"><span>Name</span><span>Type</span><span>Size</span></div>
+        <div class="row sel"><span class="fi"><i class="png"></i>ParkPatrol-PV-261118-FF37-001.png</span><span>PNG File</span><span>1.1 MB</span></div>
+        <div class="row sel"><span class="fi"><i class="png"></i>ParkPatrol-PV-261118-FF37-002.png</span><span>PNG File</span><span>1.0 MB</span></div>
+        <div class="row sel"><span class="fi"><i class="png"></i>ParkPatrol-patrol-2026-11-18-Al-Markaziyah-loop.png</span><span>PNG File</span><span>0.4 MB</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Mac: Image Capture (iPhone) -->
+<section class="fig" id="mac-image-capture">
+  <div class="mac" style="width:860px">
+    <div class="tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><b>Image Capture</b></div>
+    <div class="mac-body">
+      <div class="mac-side"><div class="lbl">DEVICES</div><div class="item sel" data-mark="1">📱 iPhone</div><div class="lbl">SHARED</div></div>
+      <div class="mac-main" style="padding:16px">
+        <div class="grid-files" style="padding:0;grid-template-columns:repeat(5,1fr)">
+          <div class="tile sel"><div class="pic"></div>IMG_0731.PNG</div>
+          <div class="tile sel"><div class="pic"></div>IMG_0732.PNG</div>
+          <div class="tile sel"><div class="pic"></div>IMG_0733.PNG</div>
+          <div class="tile"><div class="pic photo"></div>IMG_0729.JPG</div>
+          <div class="tile"><div class="pic photo"></div>IMG_0730.JPG</div>
+        </div>
+      </div>
+    </div>
+    <div class="mac-bottom"><span>Import To: <span class="mac-select" data-mark="2">🖥 Desktop ⌄</span></span><span><span class="mac-btn">Download</span> <span class="mac-btn blue" data-mark="3">Download All</span></span></div>
+  </div>
+</section>
+
+<!-- Mac: OpenMTP (Android) -->
+<section class="fig" id="mac-openmtp">
+  <div class="mac" style="width:900px;position:relative">
+    <div class="tl"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><b>OpenMTP</b></div>
+    <div class="two">
+      <div><div class="pane-h">macOS · /Users/you/Desktop</div><div class="files"><div class="row"><span class="fi"><i class="folder"></i>Park Patrol tickets</span><span>Folder</span><span></span></div></div></div>
+      <div><div class="pane-h" data-mark="1">Android · /Pictures/ParkPatrol</div>
+        <div class="files" data-mark="2">
+          <div class="row sel"><span class="fi"><i class="png"></i>ParkPatrol-PV-261118-FF37-001.png</span><span></span><span></span></div>
+          <div class="row sel"><span class="fi"><i class="png"></i>ParkPatrol-PV-261118-FF37-002.png</span><span></span><span></span></div>
+          <div class="row sel"><span class="fi"><i class="png"></i>ParkPatrol-patrol-2026-11-18-….png</span><span></span><span></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="arrow" style="left:400px;top:150px">⟵</div>
+  </div>
+</section>
+
+<script>
+  // Show only the figure named in the address (#id).
+  const id = decodeURIComponent(location.hash.slice(1));
+  document.getElementById(id)?.classList.add('on');
+</script>
+</body>
+</html>

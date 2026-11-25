@@ -58,9 +58,26 @@ export async function renameDevice(name: string) {
   await kvSet('device', cached);
 }
 
+/** In the Android app: the hardware model ("SUNMI V3e"), read once from the native side. */
+let modelP: Promise<string | null> | null = null;
+function nativeModel() {
+  modelP ??= (async () => {
+    if (import.meta.env.VITE_NATIVE !== '1') return null;
+    try {
+      const { registerPlugin } = await import('@capacitor/core');
+      const h = await registerPlugin<{ health(): Promise<{ model?: string }> }>('Dock').health();
+      return h.model?.trim() || null;
+    } catch {
+      return null;
+    }
+  })();
+  return modelP;
+}
+
+/** What the dashboard calls this device: the name the guard gave it, else the model, else the platform. */
 export async function deviceLabel() {
   const d = await deviceInfo();
-  return d.name || platformLabel().label;
+  return d.name || (await nativeModel()) || platformLabel().label;
 }
 
 /**

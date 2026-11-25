@@ -7,6 +7,8 @@ import { useMemo, useState } from 'react';
 import { Search, ChevronDown } from 'lucide-react';
 import { Sheet } from './Sheet';
 import { CABLE_ONLY, CABLE_ONLY_BUILD, NATIVE_APP } from '../lib/api';
+import { useLang } from '../lib/i18n';
+import { QA_AR } from './HelpQA-ar';
 
 interface QA {
   q: string;
@@ -108,10 +110,12 @@ function groups(): Group[] {
           q: 'How do I set up the printer?',
           a: (
             <>
-              Charge the printer and load the 58 mm roll. On <b>Android</b>: phone Settings → Bluetooth → pair the printer (PIN <b>0000</b> or <b>1234</b>) → Park Patrol Settings → <b>Fine printer</b> → <b>Bluetooth printer</b> → <b>Choose printer</b> → <b>Test print</b>. An iPhone cannot print to this printer (it has no iPhone support) — use <b>Issue without printing</b> there.
+              <b>SUNMI handheld (V3e …):</b> nothing to set up — the printer is inside the device and Park Patrol uses it by itself (Settings → <b>Fine printer</b> → <b>Built-in printer (SUNMI)</b>). No Bluetooth. Load a 58 mm roll, shiny side toward the print head, and press <b>Test print</b>.
+              <br />
+              <b>Pocket printer:</b> charge the printer and load the 58 mm roll. On <b>Android</b>: phone Settings → Bluetooth → pair the printer (PIN <b>0000</b> or <b>1234</b>) → Park Patrol Settings → <b>Fine printer</b> → <b>Bluetooth printer</b> → <b>Choose printer</b> → <b>Test print</b>. An iPhone cannot print to this printer (it has no iPhone support) — use <b>Issue without printing</b> there.
             </>
           ),
-          k: 'bluetooth netum pair paper 58',
+          k: 'bluetooth netum pair paper 58 sunmi v3e built-in internal',
         },
         {
           q: 'How do I print a notice again?',
@@ -139,8 +143,30 @@ function groups(): Group[] {
           ),
           k: 'offline mode wifi internet network toggle',
         },
+        ...(NATIVE_APP
+          ? [
+              {
+                q: 'How do tickets get to the laptop when I plug in?',
+                a: (
+                  <>
+                    Plug the device into the laptop that runs Park Patrol. Everything goes over by itself: a bar shows <b>Sending to … 3 of 14</b>, then <b>Handed over</b>. You can then unplug. The laptop's fines and your patrol routes come back at the same time. If you unplug early, nothing is lost — the rest goes next time. First time only: <b>USB debugging</b> must be on (Settings → Developer options) and you tap <b>Allow</b> on the device.
+                  </>
+                ),
+                k: 'usb plug cable automatic sync hand over laptop debugging',
+              },
+              {
+                q: 'Are tickets deleted from the device after the handover?',
+                a: (
+                  <>
+                    No. Each ticket the laptop has received moves to <b>Records → Archived</b>, with its photos. It stays on this device and is never deleted. A fine you issue after the handover goes to the laptop at the next connection.
+                  </>
+                ),
+                k: 'archive archived delete kept removed history',
+              },
+            ]
+          : []),
         {
-          q: 'How do I send tickets to the laptop by cable?',
+          q: NATIVE_APP ? 'Other ways to send tickets (pictures)' : 'How do I send tickets to the laptop by cable?',
           a: (
             <>
               Home → <b>Send to laptop by cable</b> (always there, online or offline) → save the pictures (<b>iPhone:</b> Save to Photos · <b>Android:</b> saved to {savedTo}). Connect the phone to the laptop with the USB cable. On the laptop press <b>Receive from phone</b> (top of the dashboard) → choose the pictures. Each ticket and patrol report is one picture with its data in a code.
@@ -216,7 +242,13 @@ function groups(): Group[] {
 
 export function HelpQA({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState('');
-  const all = useMemo(groups, []);
+  const lang = useLang();
+  // Arabic: the Arabic answer where there is one (HelpQA-ar.ts); the rest stays English.
+  const all = useMemo(() => {
+    const g = groups();
+    if (lang !== 'ar') return g;
+    return g.map((x) => ({ ...x, items: x.items.map((i) => (QA_AR[i.q] ? { ...i, k: `${i.k ?? ''} ${i.q} ${QA_AR[i.q].a}`, q: QA_AR[i.q].q, a: <span translate="no">{QA_AR[i.q].a}</span> } : i)) }));
+  }, [lang]);
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
     if (!t) return all;

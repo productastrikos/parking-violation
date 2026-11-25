@@ -49,6 +49,9 @@ import java.util.concurrent.Executors;
  *   rawbt         hand the job to the RawBT print-service app (BLE / USB / Wi-Fi printers)
  *   shareImage    the notice image to the printer maker's app via the share sheet
  *   systemPrint   Android's print dialog (Mopria / maker print plug-in)
+ *   sunmiStatus / printSunmi
+ *                 the printer BUILT INTO a SUNMI handheld (V3e …), through SUNMI's
+ *                 print service — no Bluetooth needed (SunmiPrinter.java)
  */
 @CapacitorPlugin(
     name = "FinePrinter",
@@ -58,6 +61,53 @@ public class FinePrinterPlugin extends Plugin {
 
     private static final UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private SunmiPrinter sunmi;
+
+    @Override
+    public void load() {
+        sunmi = new SunmiPrinter(getContext());
+        sunmi.bind(); // no-op on phones without the SUNMI print service
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        if (sunmi != null) sunmi.unbind();
+        super.handleOnDestroy();
+    }
+
+    /* ── SUNMI built-in printer (no Bluetooth) ───────────────────────────── */
+    @PluginMethod
+    public void sunmiStatus(PluginCall call) {
+        io.execute(() -> {
+            SunmiPrinter.Status st = sunmi.status();
+            JSObject r = new JSObject();
+            r.put("available", st.available);
+            r.put("sunmiDevice", st.sunmiDevice);
+            r.put("model", st.model);
+            r.put("state", st.state);
+            r.put("problem", st.problem);
+            r.put("paper", st.paperMm);
+            r.put("device", Build.MANUFACTURER + " " + Build.MODEL);
+            call.resolve(r);
+        });
+    }
+
+    @PluginMethod
+    public void printSunmi(PluginCall call) {
+        String data = call.getString("data");
+        if (data == null) {
+            call.reject("data is required");
+            return;
+        }
+        io.execute(() -> {
+            try {
+                sunmi.print(Base64.decode(data, Base64.DEFAULT));
+                call.resolve();
+            } catch (Exception e) {
+                call.reject(e.getMessage() == null ? "Could not print" : e.getMessage(), e);
+            }
+        });
+    }
 
     /* ── Bluetooth permission (Android 12+ asks at run time) ─────────────── */
     private boolean needsBluetoothPermission() {

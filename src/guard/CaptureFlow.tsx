@@ -16,7 +16,7 @@
  * killed app or a flat battery never loses a half-filled violation.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeft, Camera, CheckCircle2, Crosshair, Loader2, MapPin, RefreshCw, ScanLine, Save, AlertTriangle, Clock, History, Siren, FlaskConical, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Camera, CheckCircle2, Crosshair, Loader2, MapPin, RefreshCw, ScanLine, Save, AlertTriangle, Clock, History, Siren, FlaskConical, RotateCcw, ShieldCheck } from 'lucide-react';
 import { VIOLATION_TYPES, AREAS, EMIRATES, CABLE_ONLY, typeOf, areaOf, fmtDateTime, fmtTime, type User, type Severity } from '../lib/api';
 import { TypeIcon } from '../lib/ui';
 import { saveRecord, replaceUnsynced, nextSeq, photosFor, allRecords, getDraft, saveDraft, clearDraft, type LocalRecord } from './offline/db';
@@ -191,6 +191,8 @@ export default function CaptureFlow({ user, editing, onCancel, onSaved }: { user
   const t = typeOf(type);
   const plate = { emirate, code, number, source: plateSource };
   const offender = number ? plateHistory(pack?.watchlist ?? [], plate) : null;
+  // Exempt (staff, VIP, People of Determination permit — set on the dashboard, carried by the USB handover).
+  const exempt = number ? (pack?.exempt ?? []).find((e) => e.key === plateKey(plate)) ?? null : null;
   const sameRecently = number ? recent.find((r) => plateKey(r.plate) === plateKey(plate)) : null;
 
   async function save() {
@@ -399,11 +401,29 @@ export default function CaptureFlow({ user, editing, onCancel, onSaved }: { user
               No number typed — you can still save: the plate photo goes with the ticket and the control room reads it.
             </div>
           )}
-          {offender && (
+          {exempt && (
+            <div className="g-note g-note-ok g-exempt" role="alert">
+              <ShieldCheck size={15} />
+              <span>
+                <b>Exempt vehicle</b> — {exempt.reason || 'on the exempt list'}
+                {exempt.until ? ` (until ${exempt.until})` : ''}. Do not issue a fine. If you believe it is a violation, ask your supervisor.
+              </span>
+            </div>
+          )}
+          {offender && offender.count > 0 && (
             <div className="g-note g-note-danger">
               <Siren size={15} />
               <span>
                 <b>Repeat offender</b> — {offender.count} earlier violation{offender.count > 1 ? 's' : ''} ({Object.keys(offender.types).map((k) => typeOf(k)?.short ?? k).join(', ')}). Advice: {offender.escalation.toLowerCase()}.
+                {offender.listed ? <> Watch list: {offender.listed}.</> : null}
+              </span>
+            </div>
+          )}
+          {offender && offender.count === 0 && (
+            <div className="g-note g-note-danger">
+              <Siren size={15} />
+              <span>
+                <b>On the watch list</b> — {offender.listed}. Tell your supervisor you have seen this vehicle.
               </span>
             </div>
           )}

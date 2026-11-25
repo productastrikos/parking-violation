@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, ChevronLeft, RefreshCw, ChevronRight, Eye, EyeOff, LayoutDashboard, ListChecks, Loader2, Lock, LogOut, Menu, Moon, Sparkles, Sun, Usb, Users, X,
+  AlertTriangle, ChevronLeft, RefreshCw, ChevronRight, Eye, EyeOff, HardDrive, LayoutDashboard, ListChecks, Loader2, Lock, LogOut, Menu, Moon, Sparkles, Sun, Usb, Users, X,
 } from 'lucide-react';
 import { request, ApiError, type User, type Advisory } from '../lib/api';
 import { Brand, ClientLogo, PoweredBy, applyTheme, useTheme } from '../lib/ui';
@@ -28,6 +28,9 @@ import ViolationsPage, { type ViolationQuery } from './ViolationsPage';
 import AdvisoryPage from './AdvisoryPage';
 import TeamPage from './TeamPage';
 import { CableImport } from './CableImport';
+import { DockSection, DockToast, dockBadge, dockBusy } from './DockPanel';
+import { DataBackupModal, useStorage } from './DataBackup';
+import { setLang, useLang } from '../lib/i18n';
 import './console.css';
 
 interface ConsoleSession {
@@ -110,6 +113,9 @@ function Shell({ session, onSignOut }: { session: ConsoleSession; onSignOut: () 
   const [mobileNav, setMobileNav] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
   const [cableOpen, setCableOpen] = useState(false);
+  const [dataOpen, setDataOpen] = useState(false);
+  const storage = useStorage(session.token);
+  const lang = useLang();
   const [newBuild, setNewBuild] = useState(false);
   const theme = useTheme();
 
@@ -221,6 +227,11 @@ function Shell({ session, onSignOut }: { session: ConsoleSession; onSignOut: () 
               <span className="faint"> · {live.devices.filter((d) => d.online).length} phones online</span>
             </div>
           )}
+          <button className={`nav-item${storage.st?.warnings.length ? ' c-data-nav-warn' : ''}`} onClick={() => setDataOpen(true)} title="Disk space and backup to a USB drive">
+            <HardDrive size={18} />
+            {!collapsed && <span className="nav-label">Data &amp; backup</span>}
+            {storage.st?.warnings.length ? <span className="nav-count is-urgent">!</span> : null}
+          </button>
           <button className="nav-item c-collapse" onClick={toggleCollapsed} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
             {collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
             {!collapsed && <span className="nav-label">Collapse</span>}
@@ -245,8 +256,13 @@ function Shell({ session, onSignOut }: { session: ConsoleSession; onSignOut: () 
           <div className="c-header-right">
             {/* On every page: tickets and patrol reports from a phone, over the USB cable. */}
             <button className="c-receive-btn" onClick={() => setCableOpen(true)} aria-label="Receive from phone" title="Receive tickets and patrol reports from a phone over the USB cable">
-              <Usb size={15} />
+              {dockBusy(live) ? <Loader2 size={15} className="spin" /> : <Usb size={15} />}
               <span>Receive from phone</span>
+              {dockBadge(live) > 0 && (
+                <span className="c-receive-badge" title={`${dockBadge(live)} device${dockBadge(live) === 1 ? '' : 's'} on USB`}>
+                  {dockBadge(live)}
+                </span>
+              )}
             </button>
             <AdvisoryButton open={advOpen} setOpen={setAdvOpen} count={urgentAi} live={live} nav={nav} />
             {live.live ? (
@@ -258,6 +274,9 @@ function Shell({ session, onSignOut }: { session: ConsoleSession; onSignOut: () 
                 <span className="dot dot-warn" /> Reconnecting
               </span>
             )}
+            <button className="btn btn-sm c-lang" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} translate="no" title={lang === 'ar' ? 'English' : 'العربية'}>
+              {lang === 'ar' ? 'EN' : 'ع'}
+            </button>
             <button className="icon-btn" onClick={() => applyTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Toggle theme" title="Toggle theme">
               {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
             </button>
@@ -300,10 +319,13 @@ function Shell({ session, onSignOut }: { session: ConsoleSession; onSignOut: () 
         </main>
       </div>
 
+      {!cableOpen && <DockToast live={live} onOpen={() => setCableOpen(true)} />}
+      {dataOpen && <DataBackupModal live={live} onClose={() => setDataOpen(false)} onChanged={() => void storage.reload()} />}
       {drawer && drawerRecord && <ViolationDrawer key={drawer.id + String(drawer.edit)} v={drawerRecord} live={live} startInEdit={drawer.edit} onClose={() => setDrawer(null)} />}
       {cableOpen && (
         <CableImport
           token={session.token}
+          dock={<DockSection live={live} />}
           onClose={() => setCableOpen(false)}
           onOpen={(id) => {
             setCableOpen(false);

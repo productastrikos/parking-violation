@@ -3,6 +3,16 @@
 Plan for the Ministry requirement: **no Wi-Fi on campus, data moves by cable only.**
 Written 2026-11-18. This is the production design. **The demo build** (also 2026-11-18) uses a simpler carrier that needs no native app: each ticket is saved as a picture with its data in a QR code, and the laptop reads it from the phone's Photos / Download folder over the cable — see `DEMO-CABLE.md`.
 
+> **Status 2026-11-25 — built for Android / SUNMI V3e (automatic USB handover):**
+> - **Plug in → it hands over.** The Hub watches USB with the bundled `adb` (`server/lib/dock.js`), maps the device's `127.0.0.1:4357` to itself (`adb reverse`), and wakes the app with a one-time key sent in a broadcast only the adb shell can send (`DockReceiver`, protected by `android.permission.DUMP`). The app (`src/guard/cable/dock.ts`) checks an HMAC challenge, so another app on the device cannot pose as the Hub. Then it sends tickets with their photos and fines, and patrol reports, and receives the fines and patrol routes back.
+> - **Nothing is deleted on the device.** Each ticket the Hub confirms is *archived* (`archivedAt`), with its photos kept. A fine issued after the handover goes at the next connection. The Hub stores each ticket once.
+> - **Dashboard:** *Receive from phone → Devices on USB* (live state, Automatic switch, Sync now, Install app, handover log) plus a corner card during each handover. Every handover is in the audit chain.
+> - **SUNMI built-in printer** through SUNMI's print service (`SunmiPrinter.java`), no Bluetooth.
+> - Release-signed APK; laptop package for Windows, macOS and **Linux**, with adb inside; daily store backups (`data/backups`, all kept; nothing on the laptop is removed by age).
+> - Tested: `npm run test:dock` covers the Hub side with a stand-in adb.
+>
+> **Not built yet (from the design below):** signed spool files and Hub enrolment/pinning (the per-connection key + HMAC is used instead), SQLite, native installers (Electron), the iPhone app, and a mode for Android without USB debugging (the QR-picture route remains the fallback).
+
 ---
 
 ## 1. The requirement, and what it really means

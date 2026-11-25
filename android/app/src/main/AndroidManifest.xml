@@ -7,7 +7,8 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/AppTheme">
+        android:theme="@style/AppTheme"
+        android:networkSecurityConfig="@xml/network_security_config">
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
@@ -24,6 +25,18 @@
 
         </activity>
 
+        <!-- USB dock: the laptop hands the app a one-time key over the cable (adb).
+             android.permission.DUMP is held by the adb shell and by no app, so
+             only a computer allowed for USB debugging can send this. -->
+        <receiver
+            android:name=".DockReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="xyz.astrikos.parkpatrol.DOCK" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -34,6 +47,12 @@
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
     </application>
+
+    <!-- The printer built into SUNMI handhelds (V3e …) is a separate SUNMI service app;
+         Android 11+ only lets the app see it when it is named here. -->
+    <queries>
+        <package android:name="woyou.aidlservice.jiuiv5" />
+    </queries>
 
     <!-- Permissions -->
 

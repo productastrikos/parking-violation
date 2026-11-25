@@ -497,8 +497,11 @@ export function ViolationDrawer({ v, live, onClose, startInEdit = false }: { v: 
                       <CheckCircle2 size={12} />
                     </span>
                     <div>
-                      <b>Received by the server</b>
-                      <div className="faint">{fmtDateTime(v.receivedAt)}</div>
+                      <b>{v.via === 'cable' ? 'Received over USB cable' : 'Received by the server'}</b>
+                      <div className="faint">
+                        {fmtDateTime(v.receivedAt)}
+                        {v.via === 'cable' ? ` · ${v.history.find((h) => /^Received over USB cable/.test(h.action))?.note ?? 'read from the ticket picture'}` : ''}
+                      </div>
                     </div>
                   </li>
                   {v.history

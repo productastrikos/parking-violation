@@ -12,10 +12,11 @@ import { VIOLATION_TYPES, NATIVE_APP } from '../lib/api';
 import { isIOS, uuid, deviceInfo, deviceLabel } from './offline/device';
 import { buildNotice, asCopy, renderNotice, specimenNotice, plateText, fmtAed, type Notice } from '../lib/notice';
 import {
-  usePrinter, setPrinter, resetPrinterText, layoutOf, methodInfo, METHODS, printCanvas, pairBluetooth, forgetBluetooth, useBtConnected, recommendedMethod, listPairedPrinters, choosePrinter, type PrintMethod,
+  usePrinter, setPrinter, resetPrinterText, layoutOf, methodInfo, visibleMethods, printCanvas, pairBluetooth, forgetBluetooth, useBtConnected, recommendedMethod, listPairedPrinters, choosePrinter, getSunmi, type PrintMethod,
 } from './print/printer';
 import type { PairedPrinter } from './print/nativePrinter';
 import { Sheet } from './Sheet';
+import { signNotice } from './offline/noticeSign';
 
 function usePreview(notice: Notice | null) {
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
@@ -51,13 +52,25 @@ export function PrintSheet({ rec, onClose, onSettings, onDone }: { rec: LocalRec
   const btOn = useBtConnected();
   const fines = useFines(); // a supervisor's change shows up in the preview straight away
   // First print = the ORIGINAL (issues the fine, fixes its dates). Every later print repeats it as a DUPLICATE COPY.
-  const notice = useMemo(
+  const built = useMemo(
     () =>
       rec.firstNotice
         ? asCopy(rec.firstNotice, 'duplicate')
         : buildNotice({ ...rec, plate: rec.server?.plate ?? rec.plate, type: rec.server?.type ?? rec.type, photoCount: rec.photoKinds.length }, layoutOf(s), 'original'),
-    [rec.id, rec.firstNotice, s.paper, s.authority, s.department, s.footer, s.payDays, fines],
+    [rec.id, rec.firstNotice, s.paper, s.authority, s.department, s.footer, s.payDays, s.authorityAr, s.departmentAr, s.footerAr, fines],
   );
+  // An original is signed by this device before it can print (noticeSign.ts) — a few milliseconds.
+  const [signed, setSigned] = useState<Notice | null>(null);
+  useEffect(() => {
+    let live = true;
+    setSigned(null);
+    if (built.copy === 'original') void signNotice(built).then((n) => live && setSigned(n));
+    return () => {
+      live = false;
+    };
+  }, [built]);
+  const notice = built.copy === 'original' ? signed ?? built : built;
+  const signing = built.copy === 'original' && !signed;
   const duplicate = notice.copy === 'duplicate';
   const { canvas, url } = usePreview(notice);
   const [job, setJob] = useState<Job>({ state: 'idle' });
@@ -76,7 +89,7 @@ export function PrintSheet({ rec, onClose, onSettings, onDone }: { rec: LocalRec
       reason: '',
       createdAt: at,
       state: 'pending',
-      notice: { at, copy: duplicate ? 'duplicate' : 'original', method, printer: method === 'bluetooth' ? s.btName : undefined, deviceId: dev.deviceId, deviceLabel: await deviceLabel(), notice },
+      notice: { at, copy: duplicate ? 'duplicate' : 'original', method, printer: method === 'bluetooth' ? s.btName : method === 'sunmi' ? `SUNMI built-in${getSunmi()?.model ? ` ${getSunmi()!.model}` : ''}` : undefined, deviceId: dev.deviceId, deviceLabel: await deviceLabel(), notice },
     });
     await updateRecord(rec.id, { printedAt: at, printCount: (rec.printCount ?? 0) + 1, firstNotice: rec.firstNotice ?? notice });
     recordsChanged();
@@ -91,7 +104,7 @@ export function PrintSheet({ rec, onClose, onSettings, onDone }: { rec: LocalRec
       const msg = await printCanvas(canvas, name, method, (f) => setJob({ state: 'busy', progress: f }));
       await logNotice(method);
       setJob({ state: 'ok', msg });
-      if (method === 'bluetooth') onDone(msg);
+      if (method === 'bluetooth' || method === 'sunmi') onDone(msg);
     } catch (e) {
       const msg = errText(e);
       setJob(msg === 'Cancelled' ? { state: 'idle' } : { state: 'err', msg });
@@ -142,23 +155,23 @@ export function PrintSheet({ rec, onClose, onSettings, onDone }: { rec: LocalRec
           <CheckCircle2 size={15} /> {job.msg}
         </div>
       )}
-      <button className="btn btn-primary btn-lg btn-block n-primary" disabled={!canvas || job.state === 'busy' || !info.available} onClick={() => void run(s.method)}>
+      <button className="btn btn-primary btn-lg btn-block n-primary" disabled={!canvas || signing || job.state === 'busy' || !info.available} onClick={() => void run(s.method)}>
         {job.state === 'busy' ? <Loader2 size={18} className="spin" /> : <Printer size={18} />}
         {job.state === 'busy' ? (job.progress != null ? `Printing… ${Math.round(job.progress * 100)}%` : 'Printing…') : job.state === 'ok' ? 'Print again' : duplicate ? 'Print duplicate' : 'Print notice'}
       </button>
       <div className="g-sheet-actions">
         {!duplicate && (
-          <button className="btn" disabled={job.state === 'busy'} onClick={() => void issueOnly()}>
+          <button className="btn" disabled={signing || job.state === 'busy'} onClick={() => void issueOnly()}>
             <Receipt size={15} /> Issue without printing
           </button>
         )}
         {s.method !== 'share' && (
-          <button className="btn" disabled={!canvas || job.state === 'busy'} onClick={() => void run('share')}>
+          <button className="btn" disabled={!canvas || signing || job.state === 'busy'} onClick={() => void run('share')}>
             <ImageIcon size={15} /> Share image
           </button>
         )}
         {s.method !== 'system' && (
-          <button className="btn" disabled={!canvas || job.state === 'busy'} onClick={() => void run('system')}>
+          <button className="btn" disabled={!canvas || signing || job.state === 'busy'} onClick={() => void run('system')}>
             <Printer size={15} /> {isIOS() ? 'AirPrint' : 'System print'}
           </button>
         )}
@@ -224,7 +237,7 @@ export function PrinterSettingsSection({ officerName, officerId }: { officerName
           </div>
         </div>
         <div className="pn-methods" role="radiogroup" aria-label="Printer connection">
-          {METHODS.map((m) => {
+          {visibleMethods().map((m) => {
             const i = methodInfo(m);
             return (
               <button key={m} role="radio" aria-checked={s.method === m} className={`pn-method${s.method === m ? ' is-on' : ''}${i.available ? '' : ' is-off'}`} onClick={() => (setPrinter({ method: m }), setJob({ state: 'idle' }))}>
@@ -307,6 +320,11 @@ export function PrinterSettingsSection({ officerName, officerId }: { officerName
             </button>
           </div>
         )}
+        {s.method === 'sunmi' && (
+          <div className={`g-note ${getSunmi()?.problem ? 'g-note-warn' : 'g-note-info'}`} style={{ margin: '0 14px 14px' }}>
+            {getSunmi()?.problem ? <AlertTriangle size={15} /> : <Info size={15} />} {getSunmi()?.problem ?? 'Prints on the paper roll inside this device. Bluetooth can stay off. Load 58 mm thermal paper, shiny side towards the print head.'}
+          </div>
+        )}
         {s.method === 'rawbt' && (
           <div className="g-note g-note-info" style={{ margin: '0 14px 14px' }}>
             <Info size={15} /> Install <b>RawBT</b> from the Play Store (while online), select your printer in it once, then print from here.
@@ -355,8 +373,16 @@ export function PrinterSettingsSection({ officerName, officerId }: { officerName
               <input className="input" value={s.authority} onChange={(e) => setPrinter({ authority: e.target.value })} />
             </label>
             <label className="pn-field">
+              Issuing authority — Arabic
+              <input className="input" dir="rtl" value={s.authorityAr ?? ''} placeholder="وزارة الداخلية (automatic for the default)" onChange={(e) => setPrinter({ authorityAr: e.target.value })} />
+            </label>
+            <label className="pn-field">
               Department / section
               <input className="input" value={s.department} onChange={(e) => setPrinter({ department: e.target.value })} />
+            </label>
+            <label className="pn-field">
+              Department / section — Arabic
+              <input className="input" dir="rtl" value={s.departmentAr ?? ''} placeholder="Automatic for the default" onChange={(e) => setPrinter({ departmentAr: e.target.value })} />
             </label>
             <label className="pn-field">
               Days to pay
@@ -366,6 +392,13 @@ export function PrinterSettingsSection({ officerName, officerId }: { officerName
               Payment & appeal terms
               <textarea className="textarea" value={s.footer} onChange={(e) => setPrinter({ footer: e.target.value })} />
             </label>
+            <label className="pn-field">
+              Payment & appeal terms — Arabic
+              <textarea className="textarea" dir="rtl" value={s.footerAr ?? ''} placeholder="Automatic for the default terms" onChange={(e) => setPrinter({ footerAr: e.target.value })} />
+            </label>
+            <p className="faint" style={{ fontSize: 12, margin: 0 }}>
+              The notice prints in English and Arabic. If you change the English text, type the Arabic too — otherwise that line prints in English only.
+            </p>
             <button className="btn btn-sm" onClick={resetPrinterText}>
               <RotateCcw size={14} /> Restore defaults
             </button>

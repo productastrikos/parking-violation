@@ -15,6 +15,7 @@
  *     are what make "sync when you are back online" safe across restarts.
  */
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { SEED_USERS, SEED_PASSWORD, buildSeedViolations, buildSeedRoutes } from './seed.js';
@@ -24,6 +25,8 @@ import { VIOLATION_TYPES } from '../../shared/catalog.js';
 const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.resolve(import.meta.dirname, '..', 'data');
 const STORE_FILE = path.join(DATA_DIR, 'store.json');
 export const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+export const DATA_PATH = DATA_DIR;
+export const STORE_PATH = path.join(DATA_DIR, 'store.json');
 const SESSION_TTL = 30 * 86_400_000;
 /** Bump when the SAMPLE data changes shape; on boot, seeded records are rebuilt
  *  (real records, users, sessions and devices are kept). v2: 14 days, area
@@ -94,6 +97,15 @@ function migrate(s) {
   // Patrol routes (set on the dashboard) and patrol reports (from the phones). A store that predates them gets the sample routes.
   if (!Array.isArray(s.routes)) s.routes = buildSeedRoutes();
   s.patrols ||= [];
+  // USB dock: the handover log (one row per cable connection) and the Hub's settings.
+  s.handovers ||= [];
+  s.settings ||= {};
+  s.settings.dockAuto ??= true;
+  // Plate lists set on the dashboard and carried to every device at each plug-in:
+  // exempt (staff, VIP, People of Determination permits — warn: do not fine) and watch (look out for).
+  s.plateLists ||= {};
+  s.plateLists.exempt ||= [];
+  s.plateLists.watch ||= [];
   // Nothing is "online" at boot — sockets reconnect and say so.
   for (const d of Object.values(s.devices)) d.online = false;
   const now = Date.now();
@@ -125,6 +137,31 @@ function flush() {
   const tmp = `${STORE_FILE}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(state));
   fs.renameSync(tmp, STORE_FILE);
+  dailyBackup();
+}
+
+/* A copy of the store per day (data/backups/store-YYYY-MM-DD.json.gz, gzip —
+   about a tenth of the size, open it with any unzip tool) — a bad
+   edit or a damaged file never costs more than a day. Every copy is KEPT:
+   nothing on the laptop is removed by age, only by a person. (BACKUP_DAYS in
+   the environment can cap the copies if a site ever asks for it.)
+   Photos are not copied (they are never changed or deleted once received). */
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+const BACKUP_DAYS = Number(process.env.BACKUP_DAYS) || 0;
+let lastBackupDay = null;
+function dailyBackup() {
+  const day = new Date().toISOString().slice(0, 10);
+  if (day === lastBackupDay) return;
+  try {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const file = path.join(BACKUP_DIR, `store-${day}.json.gz`);
+    if (!fs.existsSync(file) && !fs.existsSync(file.slice(0, -3))) fs.writeFileSync(file, zlib.gzipSync(fs.readFileSync(STORE_FILE), { level: 6 }));
+    lastBackupDay = day;
+    const old = fs.readdirSync(BACKUP_DIR).filter((f) => /^store-\d{4}-\d{2}-\d{2}\.json(\.gz)?$/.test(f)).sort();
+    if (BACKUP_DAYS > 0) for (const f of old.slice(0, Math.max(0, old.length - BACKUP_DAYS))) fs.rmSync(path.join(BACKUP_DIR, f), { force: true });
+  } catch (e) {
+    console.warn(`[store] daily backup failed: ${e.message}`);
+  }
 }
 
 function persist() {
@@ -208,6 +245,93 @@ export function updateUser(id, patch, actor) {
   audit('user.update', actor, { id: u.id, fields: Object.keys(patch).filter((k) => k !== 'password').concat(patch.password ? ['password'] : []) });
   return u;
 }
+
+/* ── USB dock: settings and handover log ───────────────────────────────── */
+/** The last backup to a USB drive (server/lib/backup.js). */
+export const lastBackup = () => state.settings?.lastBackup ?? null;
+export function setLastBackup(result, actor) {
+  state.settings.lastBackup = { ...result, by: actor.name };
+  audit('backup.usb', actor, { dest: result.dest, tickets: result.tickets, photos: result.photos });
+  persist();
+}
+export const dockAuto = () => state.settings?.dockAuto !== false;
+export function setDockAuto(on, actor) {
+  state.settings.dockAuto = Boolean(on);
+  audit('dock.auto', actor, { on: Boolean(on) });
+  persist();
+  return state.settings.dockAuto;
+}
+/** One row per cable connection: which device, whose tickets, how many arrived. */
+export function addHandover(h) {
+  const row = { id: crypto.randomUUID(), ...h };
+  state.handovers.push(row);
+  audit('dock.handover', { id: 'hub', name: 'USB dock' }, { device: h.device, guard: h.guard?.id ?? null, sent: h.sent, duplicate: h.duplicate, failed: h.failed, result: h.result });
+  persist();
+  return row;
+}
+export const handovers = (limit = 50) => state.handovers.slice(-limit).reverse();
+
+/* ── plate lists: exempt and watch ─────────────────────────────────────── */
+export const PLATE_LISTS = ['exempt', 'watch'];
+const listKey = (p) => `${p.emirate}|${p.code}|${p.number}`;
+export const plateLists = () => state.plateLists;
+/** Add (or update) one plate. `plate` is already validated: { emirate, code, number }. */
+export function addPlateEntry(list, { plate, reason, until }, actor, { silent = false } = {}) {
+  if (!PLATE_LISTS.includes(list)) throw httpError(404, 'Unknown list');
+  if (!plate?.number) throw httpError(400, 'Plate number required');
+  const key = listKey(plate);
+  const rows = state.plateLists[list];
+  const row = { key, plate, reason: String(reason || '').slice(0, 120), until: until || null, addedAt: Date.now(), addedBy: actor.name };
+  const i = rows.findIndex((r) => r.key === key);
+  if (i >= 0) rows[i] = { ...rows[i], ...row, addedAt: rows[i].addedAt, addedBy: rows[i].addedBy, updatedAt: Date.now(), updatedBy: actor.name };
+  else rows.push(row);
+  if (!silent) {
+    audit(`plates.${list}.add`, actor, { key, reason: row.reason });
+    persist();
+  }
+  return i >= 0 ? rows[i] : row;
+}
+export function removePlateEntry(list, key, actor) {
+  if (!PLATE_LISTS.includes(list)) throw httpError(404, 'Unknown list');
+  const rows = state.plateLists[list];
+  const i = rows.findIndex((r) => r.key === key);
+  if (i < 0) throw httpError(404, 'Not on the list');
+  // Taking a plate off a list is a decision, not data loss: it is recorded in the audit log.
+  const [gone] = rows.splice(i, 1);
+  audit(`plates.${list}.remove`, actor, { key, reason: gone.reason });
+  persist();
+}
+export function importPlateEntries(list, entries, actor) {
+  let added = 0;
+  for (const e of entries) {
+    addPlateEntry(list, e, actor, { silent: true });
+    added += 1;
+  }
+  audit(`plates.${list}.import`, actor, { count: added });
+  persist();
+  return added;
+}
+/** What a device carries: entries still valid today. */
+export const plateListsForDevice = (now = Date.now()) => {
+  const valid = (r) => !r.until || new Date(`${r.until}T23:59:59`).getTime() >= now;
+  return { exempt: state.plateLists.exempt.filter(valid), watch: state.plateLists.watch.filter(valid) };
+};
+
+/* ── notice-signing keys (one per device, learnt at the USB handover) ──── */
+/** First key seen for a key id wins: a different key under the same id is refused (and audited), never swapped in. */
+export function addNoticeKey(deviceId, kid, jwk) {
+  state.noticeKeys ||= {};
+  const cur = state.noticeKeys[kid];
+  if (cur) {
+    if (cur.jwk.x === jwk.x && cur.jwk.y === jwk.y) return true;
+    audit('notice.key.conflict', { id: 'hub', name: 'USB dock' }, { kid, deviceId });
+    return false;
+  }
+  state.noticeKeys[kid] = { deviceId, jwk, at: Date.now() };
+  persist();
+  return true;
+}
+export const noticeKey = (kid) => state.noticeKeys?.[kid] ?? null;
 
 /* ── devices ───────────────────────────────────────────────────────────── */
 export const devices = () => Object.values(state.devices).sort((a, b) => (b.lastSeen ?? 0) - (a.lastSeen ?? 0));

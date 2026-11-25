@@ -1,7 +1,7 @@
 {
   "name": "parking-violation-poc",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.3.0",
   "description": "Parking & traffic violation capture — offline-first guard app (PWA, Android + iPhone) + live dashboard + real-time backend (Astrikos POC).",
   "type": "module",
   "engines": {
@@ -27,8 +27,18 @@
     "start:lan": "npm run build:lan && concurrently -n api,web -c magenta,cyan \"npm:api\" \"vite preview --mode http\"",
     "hub": "npm run build:lan && node scripts/hub.mjs",
     "android:build": "node scripts/android-build.mjs",
+    "android:keystore": "node scripts/android-keystore.mjs",
     "map:fetch": "node scripts/fetch-map.mjs",
-    "package": "node scripts/package-demo.mjs"
+    "guide:shots": "node scripts/guide-shots.mjs",
+    "guide": "node scripts/make-user-guide.mjs",
+    "guide:shots:dock": "node scripts/guide-shots-dock.mjs",
+    "guide:1.2": "node scripts/make-guide.mjs",
+    "package": "node scripts/package-demo.mjs",
+    "test:dock": "node scripts/test/dock-e2e.mjs",
+    "test:backup": "node scripts/test/backup-e2e.mjs",
+    "test:plates": "node scripts/test/plate-reader.mjs",
+    "test:chaos": "node scripts/test/cable-chaos.mjs",
+    "test:soak": "node scripts/test/soak-50k.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.2",
@@ -43,6 +53,7 @@
     "leaflet": "^1.9.4",
     "lucide-react": "^0.344.0",
     "multer": "^2.0.0",
+    "onnxruntime-web": "^1.21.0",
     "protomaps-leaflet": "^5.1.0",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
@@ -59,6 +70,7 @@
     "@vitejs/plugin-basic-ssl": "^1.2.0",
     "@vitejs/plugin-react": "^4.3.1",
     "concurrently": "^9.1.0",
+    "docx": "^9.15.4",
     "pmtiles": "^4.5.0",
     "typescript": "^5.5.3",
     "vite": "^5.4.2",

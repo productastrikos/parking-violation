@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import type { Notice } from '../lib/notice';
 import { setFines, type FineSchedule } from '../lib/fines';
-import { request, SOCKET_URL, type Device, type IntelPack, type Stats, type TeamRow, type Violation } from '../lib/api';
+import { request, SOCKET_URL, type Device, type DockStatus, type Handover, type IntelPack, type Stats, type TeamRow, type Violation } from '../lib/api';
 import type { PatrolReport, PatrolRoute } from '../lib/patrol';
 
 export interface EditChanges {
@@ -53,6 +53,14 @@ export interface Live {
   reloadPatrol: () => Promise<void>;
   saveRoute: (route: Partial<PatrolRoute>) => Promise<PatrolRoute>;
   deleteRoute: (id: string) => Promise<void>;
+  /** USB dock: devices plugged into this laptop right now, and the handover log. */
+  dock: DockStatus | null;
+  handovers: Handover[];
+  /** The last handover that just finished (for the "received" toast). */
+  lastHandover: Handover | null;
+  setDockAuto: (on: boolean) => Promise<void>;
+  dockSync: (serial: string) => Promise<void>;
+  dockInstall: (serial: string) => Promise<void>;
 }
 
 export function useLive(token: string, onAuthLost: () => void): Live {
@@ -68,6 +76,18 @@ export function useLive(token: string, onAuthLost: () => void): Live {
   const [routes, setRoutes] = useState<PatrolRoute[]>([]);
   const [patrols, setPatrols] = useState<PatrolReport[]>([]);
   const intelTimer = useRef<number | undefined>(undefined);
+  const [dock, setDock] = useState<DockStatus | null>(null);
+  const [handovers, setHandovers] = useState<Handover[]>([]);
+  const [lastHandover, setLastHandover] = useState<Handover | null>(null);
+  const reloadDock = useCallback(async () => {
+    try {
+      const r = await request<DockStatus & { handovers: Handover[] }>('/api/dock', { token });
+      setDock({ adb: r.adb, apk: r.apk, auto: r.auto, devices: r.devices });
+      setHandovers(r.handovers);
+    } catch {
+      /* an older server without the dock */
+    }
+  }, [token]);
 
   const reloadPatrol = useCallback(async () => {
     try {
@@ -133,11 +153,13 @@ export function useLive(token: string, onAuthLost: () => void): Live {
     void refreshIntel();
     void reloadFines().catch(() => {});
     void reloadPatrol();
+    void reloadDock();
     const it = window.setInterval(() => void refreshIntel(), 60_000);
     const s = io(SOCKET_URL, { auth: { token, surface: 'console' }, reconnectionDelayMax: 5000 });
     s.on('connect', () => {
       setLive(true);
       void load(); // catch up on anything that arrived while disconnected
+      void reloadDock();
     });
     s.on('disconnect', () => setLive(false));
     s.on('auth:invalid', onAuthLost);
@@ -174,12 +196,17 @@ export function useLive(token: string, onAuthLost: () => void): Live {
     s.on('team:changed', () => void reloadTeam().catch(() => {}));
     s.on('fines:changed', (p: { fines: FineSchedule }) => setFines(p.fines));
     s.on('routes:changed', () => void reloadPatrol());
+    s.on('dock:device', (p: { status: DockStatus }) => setDock(p.status));
+    s.on('dock:handover', (p: { handover: Handover }) => {
+      setHandovers((list) => [p.handover, ...list.filter((h) => h.id !== p.handover.id)].slice(0, 30));
+      setLastHandover(p.handover);
+    });
     s.on('patrol:updated', (p: { patrol: PatrolReport }) => setPatrols((list) => [p.patrol, ...list.filter((x) => x.id !== p.patrol.id)].sort((a, b) => b.startedAt - a.startedAt)));
     return () => {
       clearInterval(it);
       s.disconnect();
     };
-  }, [token, load, reloadTeam, refreshIntel, intelSoon, onAuthLost, upsert, reloadPatrol]);
+  }, [token, load, reloadTeam, refreshIntel, intelSoon, onAuthLost, upsert, reloadPatrol, reloadDock]);
 
   // Poll only while the socket is down.
   useEffect(() => {
@@ -243,5 +270,11 @@ export function useLive(token: string, onAuthLost: () => void): Live {
     saveFines: async (changes, reason) => setFines(await request<FineSchedule>('/api/fines', { method: 'PUT', token, body: JSON.stringify({ changes, reason }) })),
     reloadFines,
     logNoticePrint: (id, body) => post(`/api/violations/${id}/notice`, { ...body, at: Date.now() }),
+    dock,
+    handovers,
+    lastHandover,
+    setDockAuto: async (on) => setDock(await request<DockStatus>('/api/dock/auto', { method: 'POST', token, body: JSON.stringify({ on }) })),
+    dockSync: async (serial) => void (await request(`/api/dock/${encodeURIComponent(serial)}/sync`, { method: 'POST', token })),
+    dockInstall: async (serial) => void (await request(`/api/dock/${encodeURIComponent(serial)}/install`, { method: 'POST', token, timeoutMs: 200_000 })),
   };
 }

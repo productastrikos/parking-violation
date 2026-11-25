@@ -5,12 +5,15 @@
  *     START HERE.html            the install + demo guide (opens offline)
  *     Laptop - Windows/          double-click "Start Park Patrol.bat"   (Node.js inside)
  *     Laptop - macOS/            double-click "Start Park Patrol.command" (Node.js for Apple Silicon + Intel inside)
+ *     Laptop - Linux/            run "Start Park Patrol.sh" (Node.js x64 inside; "Install USB access" once)
  *     Android/ParkPatrol.apk     the phone app — install by tapping it (build first: npm run android:build)
  *     iPhone/                    QR code to the web app (an iPhone cannot install an app from a zip)
  *
  * The laptop folders are self-contained: Node.js runtime + server + built web app
- * + the server's packages. Nothing is downloaded when they run; no internet needed.
- * Building the package needs internet once (server packages, macOS Node.js).
+ * + the server's packages + Google's USB tool (adb, "platform-tools") for the
+ * automatic handover when a guard's Android device is plugged in. Nothing is
+ * downloaded when they run; no internet needed. Building the package needs
+ * internet once (server packages, macOS/Linux Node.js, platform-tools).
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -53,23 +56,43 @@ if (!fs.existsSync(path.join(depsDir, 'node_modules')) || fs.readFileSync(path.j
   run('npm', ['install', '--omit=dev', '--no-audit', '--no-fund', '--ignore-scripts'], depsDir);
 }
 
-/* 3 ── macOS Node.js runtimes ───────────────────────────────────────────────── */
-async function macNode(arch) {
-  const tgz = path.join(cache, `node-${NODE_VERSION}-darwin-${arch}.tar.gz`);
-  if (!fs.existsSync(tgz)) {
-    const url = `https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-darwin-${arch}.tar.gz`;
-    console.log(`> download ${url}`);
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`download failed: ${url} (${res.status})`);
-    fs.mkdirSync(cache, { recursive: true });
-    fs.writeFileSync(tgz, Buffer.from(await res.arrayBuffer()));
-  }
-  const x = path.join(cache, `x-${arch}`);
+/* 3 ── macOS / Linux Node.js runtimes, and Google's platform-tools (adb) ─────── */
+async function download(url, file) {
+  if (fs.existsSync(file)) return file;
+  console.log(`> download ${url}`);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`download failed: ${url} (${res.status})`);
+  fs.mkdirSync(cache, { recursive: true });
+  fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+  return file;
+}
+// Windows' own tar (bsdtar) also opens .zip files; Git's GNU tar on the PATH cannot.
+const TAR = process.platform === 'win32' && fs.existsSync('C:\\Windows\\System32\\tar.exe') ? '"C:\\Windows\\System32\\tar.exe"' : 'tar';
+async function nodeFor(os, arch) {
+  const tgz = await download(`https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-${os}-${arch}.tar.gz`, path.join(cache, `node-${NODE_VERSION}-${os}-${arch}.tar.gz`));
+  const x = path.join(cache, `x-${os}-${arch}`);
   fs.rmSync(x, { recursive: true, force: true });
   fs.mkdirSync(x, { recursive: true });
-  const member = `node-${NODE_VERSION}-darwin-${arch}/bin/node`;
-  run('tar', ['-xzf', `"${tgz}"`, '-C', `"${x}"`, member]);
+  const member = `node-${NODE_VERSION}-${os}-${arch}/bin/node`;
+  run(TAR, ['-xzf', `"${tgz}"`, '-C', `"${x}"`, member]);
   return path.join(x, member);
+}
+/** Google's Android platform-tools for one OS — only adb (and its DLLs on Windows) is kept. */
+async function platformTools(os) {
+  const zip = await download(`https://dl.google.com/android/repository/platform-tools-latest-${os}.zip`, path.join(cache, `platform-tools-${os}.zip`));
+  const x = path.join(cache, `pt-${os}`);
+  fs.rmSync(x, { recursive: true, force: true });
+  fs.mkdirSync(x, { recursive: true });
+  if (process.platform === 'win32') run(TAR, ['-xf', `"${zip}"`, '-C', `"${x}"`]);
+  else run('unzip', ['-q', '-o', `"${zip}"`, '-d', `"${x}"`]);
+  return path.join(x, 'platform-tools');
+}
+const ADB_FILES = /^(adb(\.exe)?|AdbWinApi\.dll|AdbWinUsbApi\.dll|libwinpthread-1\.dll|NOTICE\.txt|source\.properties|lib64)$/;
+async function adbInto(dir, os) {
+  const src = await platformTools(os);
+  const dst = path.join(dir, 'runtime', 'platform-tools');
+  fs.mkdirSync(dst, { recursive: true });
+  for (const f of fs.readdirSync(src)) if (ADB_FILES.test(f)) fs.cpSync(path.join(src, f), path.join(dst, f), { recursive: true });
 }
 
 /* 4 ── assemble ─────────────────────────────────────────────────────────────── */
@@ -88,6 +111,7 @@ const win = path.join(out, 'Laptop - Windows');
 appInto(path.join(win, 'app'));
 fs.mkdirSync(path.join(win, 'runtime'), { recursive: true });
 fs.copyFileSync(process.execPath, path.join(win, 'runtime', 'node.exe'));
+await adbInto(win, 'windows');
 write(
   path.join(win, 'Start Park Patrol.bat'),
   `@echo off
@@ -100,7 +124,9 @@ set "HOST=127.0.0.1"
 set "OPEN_BROWSER=1"
 set "WEB_DIR=%~dp0app\\web"
 set "DATA_DIR=%~dp0data"
+set "ADB_PATH=%~dp0runtime\\platform-tools\\adb.exe"
 "%~dp0runtime\\node.exe" "%~dp0app\\server\\index.js"
+"%~dp0runtime\\platform-tools\\adb.exe" kill-server >nul 2>&1
 echo.
 echo Park Patrol has stopped. Press any key to close this window.
 pause >nul
@@ -127,8 +153,9 @@ appInto(path.join(mac, 'app'));
 for (const arch of ['arm64', 'x64']) {
   const dst = path.join(mac, 'runtime', `node-${arch}`, 'node');
   fs.mkdirSync(path.dirname(dst), { recursive: true });
-  fs.copyFileSync(await macNode(arch), dst);
+  fs.copyFileSync(await nodeFor('darwin', arch), dst);
 }
+await adbInto(mac, 'darwin');
 write(
   path.join(mac, 'Start Park Patrol.command'),
   `#!/bin/bash
@@ -137,12 +164,62 @@ write(
 cd "$(dirname "$0")" || exit 1
 xattr -dr com.apple.quarantine . 2>/dev/null   # files from a downloaded zip are quarantined by macOS
 if [ "$(uname -m)" = "arm64" ]; then NODE="runtime/node-arm64/node"; else NODE="runtime/node-x64/node"; fi
-export PORT=4357 HOST=127.0.0.1 OPEN_BROWSER=1 WEB_DIR="$PWD/app/web" DATA_DIR="$PWD/data"
+export PORT=4357 HOST=127.0.0.1 OPEN_BROWSER=1 WEB_DIR="$PWD/app/web" DATA_DIR="$PWD/data" ADB_PATH="$PWD/runtime/platform-tools/adb"
+chmod +x "$NODE" runtime/platform-tools/adb 2>/dev/null
 "$NODE" app/server/index.js
+runtime/platform-tools/adb kill-server >/dev/null 2>&1
 `,
 );
 write(
   path.join(mac, 'Reset demo data.command'),
+  `#!/bin/bash
+# Deletes this laptop's Park Patrol data (tickets, devices) - the next start reloads the sample tickets.
+# Stop Park Patrol first. Phones are not touched.
+cd "$(dirname "$0")" || exit 1
+read -r -p "Delete all Park Patrol data on this laptop and start fresh? (y/N) " ok
+[ "$ok" = "y" ] || [ "$ok" = "Y" ] || exit 0
+rm -rf data && echo "Done. Start Park Patrol again."
+`,
+);
+
+// Linux (x64)
+const lin = path.join(out, 'Laptop - Linux');
+appInto(path.join(lin, 'app'));
+{
+  const dst = path.join(lin, 'runtime', 'node-x64', 'node');
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  fs.copyFileSync(await nodeFor('linux', 'x64'), dst);
+}
+await adbInto(lin, 'linux');
+write(
+  path.join(lin, 'Start Park Patrol.sh'),
+  `#!/bin/bash
+# Park Patrol laptop: run this (double-click and choose "Run", or start it from a terminal).
+# The dashboard opens in your browser. Close the terminal or press Ctrl+C to stop. No internet needed.
+cd "$(dirname "$0")" || exit 1
+chmod +x runtime/node-x64/node runtime/platform-tools/adb 2>/dev/null
+export PORT=4357 HOST=127.0.0.1 OPEN_BROWSER=1 WEB_DIR="$PWD/app/web" DATA_DIR="$PWD/data" ADB_PATH="$PWD/runtime/platform-tools/adb"
+runtime/node-x64/node app/server/index.js
+runtime/platform-tools/adb kill-server >/dev/null 2>&1
+`,
+);
+write(
+  path.join(lin, 'Install USB access (run once).sh'),
+  `#!/bin/bash
+# Lets Park Patrol talk to guards' Android devices over USB without root (automatic handover).
+# Run ONCE per laptop; it asks for your password (sudo). Unplug and re-plug the device afterwards.
+set -e
+RULE='SUBSYSTEM=="usb", ENV{ID_USB_INTERFACES}=="*:ff4201:*", MODE="0660", GROUP="plugdev", TAG+="uaccess"'
+echo "$RULE" | sudo tee /etc/udev/rules.d/51-park-patrol-adb.rules >/dev/null
+getent group plugdev >/dev/null || sudo groupadd plugdev
+sudo usermod -aG plugdev "$USER"
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+echo "Done. Unplug and re-plug the device. (If it is still not seen, log out and back in once.)"
+`,
+);
+write(
+  path.join(lin, 'Reset demo data.sh'),
   `#!/bin/bash
 # Deletes this laptop's Park Patrol data (tickets, devices) - the next start reloads the sample tickets.
 # Stop Park Patrol first. Phones are not touched.
@@ -175,6 +252,10 @@ const guide = fs.readFileSync(path.join(root, 'scripts', 'package-guide.html'), 
   .replaceAll('{{APK_NOTE}}', haveApk ? '' : '<p class="warn">This copy of the package has no Android app — ask for the full package.</p>');
 write(path.join(out, 'START HERE.html'), guide);
 
+// The step-by-step guide with a picture of every screen (pictures: scripts/guide/shots, from `npm run guide:shots`).
+if (fs.existsSync(path.join(root, 'scripts', 'guide', 'shots.json'))) run('node', ['scripts/make-user-guide.mjs', `"${path.join(out, `Park Patrol - User Guide ${pkg.version.replace(/\.0$/, '')}.docx`)}"`]);
+else console.warn('\n  ! No guide pictures (scripts/guide/shots) — run `npm run guide:shots`; packaging without the step-by-step guide.\n');
+
 /* 5 ── zip (keeps the macOS execute permission on the start scripts and Node.js) ── */
 function zipDir(srcDir, zipFile) {
   const base = path.basename(srcDir);
@@ -186,7 +267,7 @@ function zipDir(srcDir, zipFile) {
       if (d.isDirectory()) {
         entries.push({ name: `${name}/`, dir: true });
         walk(full);
-      } else entries.push({ name, full, exec: /\.command$/.test(d.name) || /\/runtime\/node-(arm64|x64)\/node$/.test(name) });
+      } else entries.push({ name, full, exec: /\.(command|sh)$/.test(d.name) || /\/runtime\/node-(arm64|x64)\/node$/.test(name) || /\/runtime\/platform-tools\/adb$/.test(name) });
     }
   })(srcDir);
 

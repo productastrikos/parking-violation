@@ -17,8 +17,9 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   AlertTriangle, Camera, CheckCircle2, ChevronRight, Eye, EyeOff, Home, List, Loader2, Lock, LogOut, PlusSquare, RefreshCw, Settings, Share, Smartphone, Trash2,
-  User as UserIcon, Wifi, WifiOff, X, RotateCcw, UploadCloud, Hourglass, Info, Pencil, Flag, Sparkles, TrendingUp, TrendingDown, Siren, Search, FlaskConical, Crosshair, Moon, Sun, Ban, Gavel, Clock, Printer, Usb, HelpCircle, BadgeInfo,
+  User as UserIcon, Wifi, WifiOff, X, RotateCcw, UploadCloud, Hourglass, Info, Pencil, Flag, Sparkles, TrendingUp, TrendingDown, Siren, Search, FlaskConical, Crosshair,   Moon, Sun, Ban, Gavel, Clock, Printer, Usb, HelpCircle, BadgeInfo, Archive, Languages,
 } from 'lucide-react';
+import { setLang, useLang } from '../lib/i18n';
 import { registerSW } from 'virtual:pwa-register';
 import { buildLabel, watchVersion } from '../lib/version';
 import { request, ApiError, APP_VERSION, APP_VERSION_NUMBER, CABLE_ONLY, CABLE_ONLY_BUILD, NATIVE_APP, setOfflineMode, typeOf, areaOf, fmtDateTime, fmtTime, ago, statusLabel, type User } from '../lib/api';
@@ -33,10 +34,15 @@ import {
 } from './offline/sync';
 import { useGpsMode, setGpsMode, wasAutoSwitched } from './offline/location';
 import { warmUpOcr } from './offline/plateOcr';
+import { warmUpPlateNet } from './offline/plateNet';
 import CaptureFlow from './CaptureFlow';
 import { Confirm, AskReason } from './Sheet';
 import { PrintSheet, PrinterSettingsSection, FineScheduleSection } from './PrintNotice';
 import { CableSheet } from './CableSheet';
+import { DockBanner } from './DockBanner';
+import { useDeviceHealth, usedShare, gb, STORAGE_WARN, STORAGE_CRITICAL } from './offline/health';
+import { startDock } from './cable/dock';
+import { detectSunmi } from './print/printer';
 import { PatrolPanel } from './patrol/PatrolPanel';
 import { reportsToHandOver, usePatrolVersion } from './patrol/patrolStore';
 import { getPrinter } from './print/printer';
@@ -145,6 +151,8 @@ export default function GuardApp() {
     void requestPersistence();
     void pruneSynced();
     startSyncEngine();
+    startDock(); // Android app: automatic handover when the USB cable is plugged into the laptop
+    void detectSunmi(); // Android app on a SUNMI handheld: use its built-in printer
     const t = setTimeout(() => setSplash(false), 650);
     return () => clearTimeout(t);
   }, []);
@@ -153,6 +161,7 @@ export default function GuardApp() {
     if (session) {
       void connectSocket();
       warmUpOcr();
+      warmUpPlateNet(); // the second plate reader (on-device network)
       void refreshFieldPack(true);
     } else disconnectSocket();
   }, [session]);
@@ -245,6 +254,11 @@ function GuardSignIn({ onSignedIn }: { onSignedIn: (s: Session) => void }) {
 
   return (
     <div className="g-signin m-shell">
+      {/* The USB handover runs whether or not anyone is signed in — show it here too. */}
+      <div className="g-signin-dock">
+        <DockBanner />
+      </div>
+      <LangSwitch />
       <form className="n-card g-signin-card" onSubmit={submit}>
         <ClientLogo />
         <div className="g-signin-brand">
@@ -410,6 +424,7 @@ function Shell({ session, onSignOut }: { session: Session; onSignOut: () => void
         </div>
         <ConnBadge compact />
       </header>
+      <DockBanner />
 
       {sw.needRefresh && (
         <button className="g-banner g-banner-info" onClick={applyUpdateNow}>
@@ -534,10 +549,20 @@ function HomeTab({
   const today = todaysOwn.length;
   // The cached outlook is for the area of whoever loaded it — show it only to a guard of that area.
   const outlook = pack && pack.area === session.user.area ? pack.outlook : null;
+  const health = useDeviceHealth();
+  const used = usedShare(health);
 
   return (
     <>
       <InstallHint />
+      {used != null && used >= STORAGE_WARN && (
+        <div className={`g-banner ${used >= STORAGE_CRITICAL ? 'g-banner-danger' : 'g-banner-warn'}`} role="alert">
+          <AlertTriangle size={16} />
+          {used >= STORAGE_CRITICAL
+            ? `Storage almost full — ${Math.round(used * 100)}% used, ${gb(health?.storageFree)} free. Tell your supervisor today: new photos may not save when it is full.`
+            : `Storage ${Math.round(used * 100)}% used (${gb(health?.storageFree)} free). Tell your supervisor — tickets are kept on this device, so space only goes down.`}
+        </div>
+      )}
       {CABLE_ONLY ? (
         <section className="n-card g-status is-online">
           <div className="g-status-icon">
@@ -546,7 +571,7 @@ function HomeTab({
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="g-status-title">Offline mode — no internet used</div>
             <div className="g-status-sub">
-              Everything is saved on this phone. Hand tickets to the laptop with Send to laptop by cable.
+              Everything is saved on this {NATIVE_APP ? 'device' : 'phone'}. {NATIVE_APP ? 'Plug it into the laptop with the USB cable — tickets go over by themselves and stay here under Archived.' : 'Hand tickets to the laptop with Send to laptop by cable.'}
               {!CABLE_ONLY_BUILD && ' To upload over the internet, switch Online on in Settings.'}
             </div>
           </div>
@@ -739,14 +764,16 @@ function RecordsTab({ recs, onOpen }: { recs: LocalRecord[]; onOpen: (r: LocalRe
       <div className="n-segment" role="tablist">
         {(['all', 'waiting', 'uploaded', 'attention'] as RecFilter[]).map((f) => (
           <button key={f} role="tab" aria-selected={filter === f} className={filter === f ? 'is-on' : ''} onClick={() => setFilter(f)}>
-            {f === 'all' ? 'All' : f === 'waiting' ? 'To upload' : f === 'uploaded' ? 'Uploaded' : 'Attention'}
+            {f === 'all' ? 'All' : f === 'waiting' ? (CABLE_ONLY ? 'To send' : 'To upload') : f === 'uploaded' ? (CABLE_ONLY ? 'Archived' : 'Uploaded') : 'Attention'}
             <span className="n-seg-count">{counts[f]}</span>
           </button>
         ))}
       </div>
       {list.length === 0 ? <Empty text={recs.length ? 'Nothing matches.' : undefined} /> : <RecordList recs={list} onOpen={onOpen} />}
       <p className="faint" style={{ fontSize: 12, textAlign: 'center', margin: '10px 0 0' }}>
-        Uploaded records stay on this phone for 7 days; the control room keeps them all.
+        {NATIVE_APP
+          ? 'Tickets the laptop has received move to Archived. They stay on this device with their photos — nothing is deleted.'
+          : 'Uploaded records stay on this phone for 7 days; the control room keeps them all.'}
       </p>
     </>
   );
@@ -770,6 +797,12 @@ export function SyncChip({ r }: { r: LocalRecord }) {
     );
   switch (r.syncState) {
     case 'synced':
+      if (r.archivedAt && !r.server)
+        return (
+          <span className="chip chip-success">
+            <Archive size={12} /> {r.firstNotice && !r.hubFineAt ? 'Archived · fine to send' : 'Archived'}
+          </span>
+        );
       if (r.server?.status === 'actioned')
         return (
           <span className="chip chip-success">
@@ -854,7 +887,7 @@ function RecordSheet({
   const plate = rec.server?.plate ?? rec.plate;
   const synced = rec.syncState === 'synced';
   const canEdit = !synced && rec.syncState !== 'syncing';
-  const canReport = synced && !rec.server?.voided && !rec.correctionQueued && rec.server?.correction?.state !== 'pending';
+  const canReport = !CABLE_ONLY && synced && !rec.server?.voided && !rec.correctionQueued && rec.server?.correction?.state !== 'pending';
 
   async function reportMistake(reason: string) {
     await queueOp({ id: uuid(), kind: 'correction', violationId: rec.id, guardId: rec.guardId, reason, createdAt: Date.now(), state: 'pending' });
@@ -963,6 +996,12 @@ function RecordSheet({
               {rec.guardName} · {rec.deviceLabel}
             </dd>
           </dl>
+          {rec.archivedAt && (
+            <div className="g-note g-note-info">
+              <Archive size={15} /> On the laptop{rec.archivedBy ? ` (${rec.archivedBy})` : ''} since {fmtDateTime(rec.archivedAt)}. Archived on this device — kept with its photos, never deleted.
+              {rec.firstNotice && !rec.hubFineAt ? ' The fine was issued after the handover; it goes to the laptop at the next connection.' : ''}
+            </div>
+          )}
           {!rec.server?.voided && (
             <button className="btn btn-primary btn-lg btn-block n-primary" onClick={onPrint}>
               <Printer size={18} /> {rec.printCount ? 'Reprint penalty notice' : 'Print penalty notice'}
@@ -1032,6 +1071,7 @@ function PatrolTab({ session, onCable, onToast }: { session: Session; onCable: (
   const [q, setQ] = useState('');
   const query = q.toUpperCase().replace(/[^A-Z0-9]/g, '');
   const matches = useMemo(() => (query.length >= 3 && pack ? pack.watchlist.filter((w) => `${w.plate.code}${w.plate.number}`.includes(query) || w.plate.number.includes(query)) : []), [query, pack]);
+  const exemptHit = query.length >= 3 && pack ? (pack.exempt ?? []).find((e) => `${e.plate.code}${e.plate.number}`.includes(query) || e.plate.number.includes(query)) ?? null : null;
   const panel = <PatrolPanel user={session.user} onCable={onCable} onToast={onToast} />;
 
   if (!pack)
@@ -1101,7 +1141,7 @@ function PatrolTab({ session, onCable, onToast }: { session: Session; onCable: (
             <Siren size={15} style={{ verticalAlign: '-2px' }} /> Plate watchlist
           </h3>
           <span className="faint" style={{ fontSize: 12 }}>
-            {pack.watchlist.length} repeat offenders
+            {pack.watchlist.length} on the list{pack.exempt?.length ? ` · ${pack.exempt.length} exempt` : ''}
           </span>
         </div>
         <div className="n-search">
@@ -1115,13 +1155,17 @@ function PatrolTab({ session, onCable, onToast }: { session: Session; onCable: (
                 <div key={w.key} className="g-watch-row is-hit">
                   <PlateChip plate={w.plate} />
                   <div style={{ flex: 1 }}>
-                    <b>{w.count} violations</b>
+                    <b>{w.count ? `${w.count} violations` : 'Watch list'}</b>
                     <div className="faint" style={{ fontSize: 12 }}>
-                      {w.escalation}
+                      {w.listed && w.count ? `${w.escalation} · ${w.listed}` : w.escalation}
                     </div>
                   </div>
                 </div>
               ))}
+            </div>
+          ) : exemptHit ? (
+            <div className="g-note g-note-ok" style={{ marginTop: 10 }}>
+              <CheckCircle2 size={15} /> Exempt — {exemptHit.reason || 'on the exempt list'}. Do not fine.
             </div>
           ) : (
             <div className="g-note g-note-ok" style={{ marginTop: 10 }}>
@@ -1134,7 +1178,7 @@ function PatrolTab({ session, onCable, onToast }: { session: Session; onCable: (
               <div key={w.key} className="g-watch-row">
                 <PlateChip plate={w.plate} />
                 <div style={{ flex: 1 }}>
-                  <b>{w.count}×</b> <span className="faint">{Object.keys(w.types).map((k) => typeOf(k)?.short ?? k).join(', ')}</span>
+                  <b>{w.count ? `${w.count}×` : 'Watch'}</b> <span className="faint">{w.count ? Object.keys(w.types).map((k) => typeOf(k)?.short ?? k).join(', ') : w.listed}</span>
                   <div className="faint" style={{ fontSize: 12 }}>
                     last {ago(w.last, now)} · {w.escalation}
                   </div>
@@ -1176,11 +1220,22 @@ function PatrolTab({ session, onCable, onToast }: { session: Session; onCable: (
 }
 
 /* ── settings ───────────────────────────────────────────────────────────── */
+/** English / العربية on the sign-in screen (also in Settings → Language). */
+function LangSwitch() {
+  const lang = useLang();
+  return (
+    <button className="btn btn-sm g-lang-switch" onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')} translate="no" aria-label={lang === 'ar' ? 'English' : 'العربية'}>
+      <Languages size={15} /> {lang === 'ar' ? 'English' : 'العربية'}
+    </button>
+  );
+}
+
 function SettingsTab({ session, onSignOut }: { session: Session; onSignOut: () => void }) {
   const s = useSync();
   const sw = useSw();
   const gpsMode = useGpsMode();
   const theme = useTheme();
+  const lang = useLang();
   const [dev, setDev] = useState<{ deviceId: string; name: string } | null>(null);
   const [name, setName] = useState('');
   const [persisted, setPersisted] = useState<boolean | null>(null);
@@ -1322,6 +1377,21 @@ function SettingsTab({ session, onSignOut }: { session: Session; onSignOut: () =
         )}
         <InfoRow label="Storage" value={persisted ? 'Protected from clean-up' : persisted === false ? 'Standard' : 'Unknown'} />
         <InfoRow label="Device id" value={`${dev?.deviceId.slice(0, 8) ?? '…'}…`} mono />
+      </section>
+
+      <div className="n-group-label">Language</div>
+      <section className="n-card n-group">
+        <div className="n-segment n-segment-in" style={{ marginTop: 14 }}>
+          <button className={lang === 'en' ? 'is-on' : ''} onClick={() => setLang('en')} translate="no">
+            English
+          </button>
+          <button className={lang === 'ar' ? 'is-on' : ''} onClick={() => setLang('ar')} translate="no">
+            العربية
+          </button>
+        </div>
+        <p className="faint" style={{ fontSize: 12, margin: '8px 0 12px' }}>
+          Penalty notices always print in English and Arabic.
+        </p>
       </section>
 
       <div className="n-group-label">Appearance</div>

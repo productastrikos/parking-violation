@@ -429,6 +429,7 @@
   color: var(--app-text-faint);
 }
 .g-signin {
+  position: relative;
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
@@ -1837,3 +1838,56 @@
 .g-qa-a b {
   color: var(--app-text);
 }
+
+/* USB dock (automatic handover to the laptop) — DockBanner.tsx */
+.g-banner-ok {
+  background: var(--app-success-bg);
+  border-color: var(--app-success-border);
+  color: var(--app-success);
+}
+.g-shell > .g-dock {
+  cursor: default;
+}
+.g-dock-main {
+  flex: 1;
+  min-width: 0;
+}
+.g-dock-sub {
+  font-weight: 500;
+  opacity: 0.9;
+  margin-top: 2px;
+}
+.g-dock-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  overflow: hidden;
+  margin-top: 6px;
+}
+.g-dock-bar > span {
+  display: block;
+  height: 100%;
+  background: currentColor;
+  border-radius: 3px;
+  transition: width 0.3s ease;
+}
+.g-dock-x {
+  margin: -4px -4px 0 0;
+  color: inherit;
+}
+
+.g-signin-dock:empty {
+  display: none;
+}
+.g-signin-dock {
+  width: 100%;
+  max-width: 420px;
+  margin: 0 auto 12px;
+}
+
+/* Language switch on the sign-in screen */
+.g-lang-switch { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); inset-inline-end: 12px; z-index: 5; }
+/* Arabic: a typeface with Arabic letters, and right-to-left fixes */
+:lang(ar) body, :lang(ar) .input, :lang(ar) button { font-family: 'Noto Sans Arabic', 'Noto Naskh Arabic', 'Segoe UI', Tahoma, 'Lato', sans-serif; }
+[dir='rtl'] .g-plate-row, [dir='rtl'] .plate-chip, [dir='rtl'] .g-plate, [dir='rtl'] .mono { direction: ltr; }
+[dir='rtl'] .lucide-chevron-right, [dir='rtl'] .lucide-arrow-left, [dir='rtl'] .lucide-chevron-left { transform: scaleX(-1); }

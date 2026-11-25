@@ -1,0 +1,323 @@
+{
+ "iphone-signin": {
+  "w": 390,
+  "h": 844,
+  "marks": 3
+ },
+ "phone-home": {
+  "w": 390,
+  "h": 844,
+  "marks": 2
+ },
+ "phone-capture-photos": {
+  "w": 390,
+  "h": 844,
+  "marks": 2
+ },
+ "phone-scan": {
+  "w": 390,
+  "h": 844,
+  "marks": 2
+ },
+ "phone-scan-result": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "phone-capture-type": {
+  "w": 390,
+  "h": 844,
+  "marks": 2
+ },
+ "phone-capture-save": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "iphone-print": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "phone-home-cable": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "iphone-cable-sheet": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "phone-settings": {
+  "w": 390,
+  "h": 844,
+  "marks": 2
+ },
+ "phone-qa": {
+  "w": 390,
+  "h": 844,
+  "marks": 0
+ },
+ "android-signin": {
+  "w": 390,
+  "h": 844,
+  "marks": 3
+ },
+ "android-print": {
+  "w": 390,
+  "h": 844,
+  "marks": 2
+ },
+ "android-cable-sheet": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "android-printer": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "android-printer-choose": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "android-printer-test": {
+  "w": 390,
+  "h": 844,
+  "marks": 2
+ },
+ "laptop-signin": {
+  "w": 1366,
+  "h": 768,
+  "marks": 3
+ },
+ "laptop-dashboard": {
+  "w": 1366,
+  "h": 768,
+  "marks": 1
+ },
+ "laptop-receive": {
+  "w": 1366,
+  "h": 768,
+  "marks": 1
+ },
+ "laptop-routes": {
+  "w": 1366,
+  "h": 768,
+  "marks": 2
+ },
+ "laptop-route-code": {
+  "w": 1366,
+  "h": 768,
+  "marks": 1
+ },
+ "phone-patrol-empty": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "phone-patrol-loaded": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "phone-patrol-walk": {
+  "w": 390,
+  "h": 844,
+  "marks": 3
+ },
+ "laptop-imported": {
+  "w": 1366,
+  "h": 768,
+  "marks": 2
+ },
+ "laptop-ticket": {
+  "w": 1366,
+  "h": 768,
+  "marks": 1
+ },
+ "os-overview": {
+  "w": 1029,
+  "h": 456,
+  "marks": 0
+ },
+ "os-win-folder": {
+  "w": 952,
+  "h": 348,
+  "marks": 1
+ },
+ "os-win-smartscreen": {
+  "w": 1022,
+  "h": 344,
+  "marks": 2
+ },
+ "os-laptop-console": {
+  "w": 812,
+  "h": 252,
+  "marks": 1
+ },
+ "os-mac-open-anyway": {
+  "w": 872,
+  "h": 450,
+  "marks": 2
+ },
+ "os-android-install": {
+  "w": 1012,
+  "h": 706,
+  "marks": 3
+ },
+ "os-android-usb": {
+  "w": 682,
+  "h": 706,
+  "marks": 2
+ },
+ "os-iphone-add-home": {
+  "w": 1012,
+  "h": 706,
+  "marks": 3
+ },
+ "os-iphone-save-images": {
+  "w": 352,
+  "h": 682,
+  "marks": 1
+ },
+ "os-iphone-trust": {
+  "w": 682,
+  "h": 706,
+  "marks": 2
+ },
+ "os-win-explorer-iphone": {
+  "w": 952,
+  "h": 470,
+  "marks": 3
+ },
+ "os-win-explorer-android": {
+  "w": 952,
+  "h": 470,
+  "marks": 3
+ },
+ "os-mac-image-capture": {
+  "w": 912,
+  "h": 498,
+  "marks": 3
+ },
+ "os-mac-openmtp": {
+  "w": 952,
+  "h": 416,
+  "marks": 2
+ },
+ "laptop-dock-empty": {
+  "w": 1366,
+  "h": 768,
+  "marks": 2
+ },
+ "sunmi-print": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "sunmi-printer": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "dock-usb-nodebug": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "laptop-dock-allow": {
+  "w": 1366,
+  "h": 768,
+  "marks": 1
+ },
+ "dock-sending": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "laptop-dock-syncing": {
+  "w": 1366,
+  "h": 768,
+  "marks": 1
+ },
+ "dock-done": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "laptop-dock-done": {
+  "w": 1366,
+  "h": 768,
+  "marks": 3
+ },
+ "laptop-dock-toast": {
+  "w": 1366,
+  "h": 768,
+  "marks": 1
+ },
+ "laptop-violations": {
+  "w": 1366,
+  "h": 768,
+  "marks": 0
+ },
+ "phone-archived": {
+  "w": 390,
+  "h": 844,
+  "marks": 2
+ },
+ "os-android-debugging": {
+  "w": 1033,
+  "h": 706,
+  "marks": 3
+ },
+ "os-android-allow-usb": {
+  "w": 352,
+  "h": 706,
+  "marks": 2
+ },
+ "os-dock-overview": {
+  "w": 993,
+  "h": 536,
+  "marks": 0
+ },
+ "notice-bilingual": {
+  "w": 384,
+  "h": 1693,
+  "marks": 0,
+  "type": "png"
+ },
+ "laptop-plate-lists": {
+  "w": 1366,
+  "h": 768,
+  "marks": 3
+ },
+ "phone-exempt": {
+  "w": 390,
+  "h": 844,
+  "marks": 1
+ },
+ "laptop-verify": {
+  "w": 1366,
+  "h": 768,
+  "marks": 2
+ },
+ "laptop-data-backup": {
+  "w": 1366,
+  "h": 768,
+  "marks": 1
+ },
+ "phone-arabic": {
+  "w": 390,
+  "h": 844,
+  "marks": 0
+ },
+ "laptop-arabic": {
+  "w": 1366,
+  "h": 768,
+  "marks": 1
+ }
+}

@@ -19,6 +19,22 @@ interface FinePrinterPlugin {
   rawbt(o: { data: string }): Promise<void>;
   shareImage(o: { name: string; data: string }): Promise<void>;
   systemPrint(o: { name: string; data: string }): Promise<void>;
+  /** The printer built into a SUNMI handheld (V3e …): no Bluetooth. */
+  sunmiStatus(): Promise<SunmiStatus>;
+  printSunmi(o: { data: string }): Promise<void>;
+}
+
+export interface SunmiStatus {
+  available: boolean;
+  sunmiDevice: boolean;
+  model: string | null;
+  /** SUNMI printer state: 1 ready, 4 out of paper, 6 cover open … (-1 unknown) */
+  state: number;
+  /** What is wrong right now, in words for the guard; null when ready. */
+  problem: string | null;
+  /** 58 or 80 (0 = unknown) */
+  paper: number;
+  device: string;
 }
 
 export const FinePrinter = registerPlugin<FinePrinterPlugin>('FinePrinter');

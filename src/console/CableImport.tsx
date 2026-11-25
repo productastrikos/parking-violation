@@ -157,7 +157,7 @@ interface Row {
 
 const isPicture = (f: File) => /^image\//.test(f.type) || /\.(png|jpe?g|heic|heif|webp)$/i.test(f.name);
 
-export function CableImport({ token, onClose, onOpen }: { token: string; onClose: () => void; onOpen: (id: string) => void }) {
+export function CableImport({ token, onClose, onOpen, dock }: { token: string; onClose: () => void; onOpen: (id: string) => void; /** The automatic USB dock (DockPanel.tsx), shown first. */ dock?: React.ReactNode }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
@@ -219,6 +219,8 @@ export function CableImport({ token, onClose, onOpen }: { token: string; onClose
 
   return (
     <Modal title="Receive from phone — USB cable" onClose={onClose} wide>
+      {dock}
+      {dock && <h4 className="cable-manual-head">By picture — iPhone, or a device without USB debugging</h4>}
       <p className="muted" style={{ marginTop: 0 }}>
         No network needed. The phone saved its tickets as pictures. Connect it to this laptop with a USB cable, then pick those pictures here.
       </p>
@@ -267,7 +269,7 @@ export function CableImport({ token, onClose, onOpen }: { token: string; onClose
           {busy ? <Loader2 size={16} className="spin" /> : <FolderOpen size={16} />} {busy ? 'Reading pictures…' : 'Choose pictures from the phone'}
         </button>
         <div className="faint" style={{ fontSize: 12.5 }}>
-          or drag them here · on a Mac, copy them off with Image Capture (iPhone) or Android File Transfer first
+          or drag them here · on a Mac, copy them off the phone first with Image Capture (iPhone) or OpenMTP (Android)
         </div>
         <input
           ref={input}

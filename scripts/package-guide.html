@@ -37,12 +37,14 @@
   <h1>Park Patrol — offline demo</h1>
   <p class="sub">A guard issues a fine on a phone with <b>no network</b>. The phone is plugged into a laptop with a <b>USB cable</b>, and the ticket, photos and fine appear on the laptop. Nothing uses Wi-Fi or the internet. <span class="pill">build {{BUILD}}</span></p>
   {{APK_NOTE}}
+  <div class="card" style="border-left:4px solid #6b5bd6"><b>Step by step, with a picture of every screen:</b> open <b>Park Patrol - User Guide.docx</b> in this folder. It has its own part for each setup — Android or iPhone, with Windows or a Mac — and shows where to tap and click.</div>
 
   <table>
     <tr><th>Folder</th><th>What it is</th><th>For</th></tr>
     <tr><td><b>Laptop - Windows</b></td><td>The control room: dashboard + storage. Double-click to start.</td><td>Windows 10 / 11</td></tr>
     <tr><td><b>Laptop - macOS</b></td><td>The same, for a Mac.</td><td>macOS 12 or later (Apple Silicon and Intel)</td></tr>
-    <tr><td><b>Android</b></td><td><code>ParkPatrol.apk</code> — the guard's app. Install by tapping it.</td><td>Android 7 or later</td></tr>
+    <tr><td><b>Laptop - Linux</b></td><td>The same, for Linux.</td><td>64-bit Intel/AMD (Ubuntu 20.04+, Debian 11+, Fedora …)</td></tr>
+    <tr><td><b>Android</b></td><td><code>ParkPatrol.apk</code> — the guard's app, incl. SUNMI handhelds (V3e …) with their built-in printer. Install by tapping it, or from the laptop.</td><td>Android 7 or later</td></tr>
     <tr><td><b>iPhone</b></td><td>QR code to the guard's app (web app). An iPhone cannot install apps from a zip.</td><td>iOS 16 or later</td></tr>
   </table>
 
@@ -68,8 +70,34 @@
         <li>Keep the Terminal window open. Close it to stop Park Patrol.</li>
       </ol>
     </div>
+    <div class="card">
+      <h3>Linux</h3>
+      <ol>
+        <li>Open <b>Laptop - Linux</b>. Once per laptop, run <b>Install USB access (run once).sh</b> (it asks for your password) — this lets Park Patrol see guards' devices on the USB cable.</li>
+        <li>Run <b>Start Park Patrol.sh</b> (double-click → <i>Run</i>, or from a terminal).</li>
+        <li>The dashboard opens in the browser at <code>http://localhost:4357</code>. Sign in <code>supervisor</code> / <code>Astrikos2026</code>.</li>
+        <li>Keep the terminal open. Close it (or Ctrl+C) to stop Park Patrol.</li>
+      </ol>
+    </div>
   </div>
   <p class="muted">The laptop works with Wi-Fi off — including the map: a street map of Abu Dhabi is built in. <b>Reset demo data</b> (next to the start file) clears the laptop's tickets, routes and patrol reports for a fresh demo.</p>
+
+  <h2>Automatic handover by USB cable — Android and SUNMI (recommended)</h2>
+  <div class="card" style="border-left:4px solid #22b15c">
+    <p style="margin-top:0">With this set up once per device, the guard just <b>plugs the device into the laptop</b>: tickets, photos, fines and patrol reports go to the laptop by themselves, and the laptop's fines and patrol routes go to the device. Nobody picks files. Each ticket the laptop confirms moves to <b>Records → Archived</b> on the device — it is <b>kept with its photos, never deleted</b>.</p>
+    <ol>
+      <li><b>On the device, once:</b> Settings → About device → tap <b>Build number</b> 7 times (“You are now a developer”). Then Settings → System → <b>Developer options</b> → switch on <b>USB debugging</b>.</li>
+      <li><b>Install the app from the laptop</b> (or as in step 2 below): plug the device in. It appears in Park Patrol on the laptop under <b>Receive from phone → Devices on USB</b> with <b>Install app</b>.</li>
+      <li><b>First connection:</b> unlock the device and tap <b>Allow</b> on <i>“Allow USB debugging?”</i>, ticking <b>Always allow from this computer</b>.</li>
+      <li>From then on: <b>plug in → it hands over</b>. The device shows <i>Sending to … 3 of 14</i>, the laptop shows a card <i>Received from …</i>, and the tickets appear in the live feed. Unplug when it says <i>You can unplug the device</i>. Pulling the cable early loses nothing — the rest goes next time.</li>
+    </ol>
+    <p class="muted">The switch <b>Automatic</b> in Devices on USB turns this off (then use <b>Sync now</b>). Every connection is listed in the <b>Handover log</b>. iPhones, and Android devices where USB debugging is not allowed, use the pictures (step 3 of the demo).</p>
+  </div>
+
+  <h3>SUNMI handheld (V3e …) — the built-in printer</h3>
+  <div class="card">
+    <p style="margin-top:0">On a SUNMI device Park Patrol finds the printer inside it by itself: Settings → <b>Fine printer</b> shows <b>Built-in printer (SUNMI)</b>, already chosen. <b>No Bluetooth</b> is used. Load a 58 mm thermal roll (shiny side toward the print head) and press <b>Test print</b>. Out of paper or cover open is reported on the screen.</p>
+  </div>
 
   <h2>2 · Install the app on the phones (once)</h2>
   <div class="grid">
@@ -140,6 +168,9 @@
   <h2>4 · If something goes wrong</h2>
   <table>
     <tr><th>Problem</th><th>Fix</th></tr>
+    <tr><td>Device not listed under <b>Devices on USB</b></td><td>Use a <b>data</b> cable. USB debugging on (Developer options)? Unlock the device and look for <i>Allow USB debugging?</i>. Windows: if it still does not appear, install the device maker's USB driver once (SUNMI: from the SUNMI developer site). Linux: run <b>Install USB access</b> once, then replug.</td></tr>
+    <tr><td>Listed, but <i>“The app did not answer”</i></td><td>Unlock the device, open Park Patrol, then press <b>Sync now</b>.</td></tr>
+    <tr><td>Device says <i>Automatic handover needs USB debugging</i></td><td>Settings → Developer options → <b>USB debugging</b> on, then replug.</td></tr>
     <tr><td>The phone is not under <b>This PC</b></td><td>Use a <b>data</b> cable (some only charge). iPhone: unlock it, tap <b>Allow/Trust</b>, replug; make sure Apple Devices is installed. Android: notification → USB → <b>File transfer</b>.</td></tr>
     <tr><td>iPhone share sheet has no <i>Save Images</i></td><td>Close it, press and hold each picture → <b>Save to Photos</b>, then tap <b>I have saved them to Photos</b>.</td></tr>
     <tr><td>The iPhone's DCIM folder is empty</td><td>Wait a few seconds and reopen it; keep the iPhone unlocked.</td></tr>
@@ -159,8 +190,9 @@
   <ul>
     <li>Laptop: <code>supervisor</code> or <code>admin</code> / <code>Astrikos2026</code>. Phones: <code>guard1</code> … <code>guard4</code> / <code>Astrikos2026</code>.</li>
     <li>The laptop starts with sample tickets so the dashboard is not empty.</li>
-    <li>The Android app is signed for testing (installed directly, not from Google Play). It prints to a paired Bluetooth thermal printer (ESC/POS), through RawBT, the printer maker's app, or the Android print dialog — or issues the fine without paper.</li>
-    <li>This is a demo of the workflow. The production design — the laptop enrols each phone, signed transfer files, automatic copy when the cable is plugged in — is described in the project's <code>OFFLINE-ARCHITECTURE.md</code>.</li>
+    <li>The Android app is release-signed (installed directly, not from Google Play). It prints on a SUNMI device's built-in printer, a paired Bluetooth thermal printer (ESC/POS), through RawBT, the printer maker's app, or the Android print dialog — or issues the fine without paper.</li>
+    <li>Tickets on the device are never deleted: once the laptop has them they are archived on the device with their photos.</li>
+    <li>Nothing on the laptop is ever removed by age: tickets, photos and logs stay until a person deletes them, and a copy of the data is saved every day (<code>data/backups</code> next to the start file). Copy the whole <code>data</code> folder to a USB drive to back it up.</li>
   </ul>
 </main>
 </body>

@@ -4,12 +4,12 @@
  *
  *   bluetooth  Direct Bluetooth (BLE) to an ESC/POS thermal printer, from the
  *              app itself. Android Chrome, desktop Chrome/Edge. NOT iPhone
- *              Safari â€” Apple does not give web apps Bluetooth (an iPhone can
+ *              Safari — Apple does not give web apps Bluetooth (an iPhone can
  *              use it inside the free "Bluefy" browser, which adds it).
  *   rawbt      Android: hands the print job to the RawBT print-service app,
  *              which talks to classic-Bluetooth (SPP), USB and Wi-Fi printers
  *              the browser cannot reach.
- *   share      iPhone + Android: the notice as an image to the share sheet â†’
+ *   share      iPhone + Android: the notice as an image to the share sheet →
  *              the printer maker's own app (most mini printers ship one), or
  *              AirPrint / Save to Files.
  *   system     The phone's print dialog: AirPrint on iPhone, the Android print
@@ -18,9 +18,13 @@
  * Every method prints the SAME picture (notice.ts), so the notice looks the
  * same whichever way it reaches paper. Settings are per phone (localStorage).
  *
+ *   sunmi      Android app on a SUNMI handheld (V3e …): the printer BUILT INTO
+ *              the device, through SUNMI's print service — no Bluetooth at all.
+ *              Chosen automatically when the app finds it.
+ *
  * IN THE ANDROID APP (NATIVE_APP) the same four routes run through the native
  * FinePrinter plugin (nativePrinter.ts): "bluetooth" is classic Bluetooth to a
- * printer paired once in Android Settings â†’ Bluetooth, chosen in the app's
+ * printer paired once in Android Settings → Bluetooth, chosen in the app's
  * Settings; RawBT, share and the print dialog are native Android intents.
  */
 import { useSyncExternalStore } from 'react';
@@ -28,9 +32,9 @@ import { isIOS } from '../offline/device';
 import { canvasToEscPos } from './escpos';
 import { DEFAULT_LAYOUT, currentAuthority, printImage, type NoticeLayout } from '../../lib/notice';
 import { NATIVE_APP } from '../../lib/api';
-import { FinePrinter, nativeMessage, type PairedPrinter } from './nativePrinter';
+import { FinePrinter, nativeMessage, type PairedPrinter, type SunmiStatus } from './nativePrinter';
 
-export type PrintMethod = 'bluetooth' | 'rawbt' | 'share' | 'system';
+export type PrintMethod = 'sunmi' | 'bluetooth' | 'rawbt' | 'share' | 'system';
 export type Paper = 58 | 80;
 
 /** Notice layout (paper, authority header, terms, days to pay) + how this phone reaches its printer. */
@@ -61,10 +65,12 @@ function defaults(): PrinterSettings {
   };
 }
 
+let storedChoice = false; // the guard (or an earlier run) chose a method on this phone
 let settings: PrinterSettings = (() => {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
+      storedChoice = true;
       const s = { ...defaults(), ...(JSON.parse(raw) as Partial<PrinterSettings>) };
       return { ...s, authority: currentAuthority(s.authority) };
     }
@@ -85,10 +91,10 @@ export function setPrinter(p: Partial<PrinterSettings>) {
   }
   listeners.forEach((l) => l());
 }
-export const layoutOf = (p: PrinterSettings): NoticeLayout => ({ paper: p.paper, authority: p.authority, department: p.department, footer: p.footer, payDays: p.payDays });
+export const layoutOf = (p: PrinterSettings): NoticeLayout => ({ paper: p.paper, authority: p.authority, department: p.department, footer: p.footer, payDays: p.payDays, authorityAr: p.authorityAr, departmentAr: p.departmentAr, footerAr: p.footerAr });
 export function resetPrinterText() {
   const d = defaults();
-  setPrinter({ authority: d.authority, department: d.department, footer: d.footer, payDays: d.payDays });
+  setPrinter({ authority: d.authority, department: d.department, footer: d.footer, payDays: d.payDays, authorityAr: '', departmentAr: '', footerAr: '' });
 }
 export const usePrinter = () =>
   useSyncExternalStore(
@@ -101,16 +107,23 @@ export const usePrinter = () =>
 
 /** What each method is called, and whether this phone can use it. */
 export function methodInfo(m: PrintMethod): { label: string; sub: string; available: boolean; why?: string } {
+  if (m === 'sunmi')
+    return {
+      label: 'Built-in printer (SUNMI)',
+      sub: sunmi?.available ? `The printer inside this device${sunmi.model ? ` (${sunmi.model})` : ''}. No Bluetooth needed.${sunmi.problem ? ` Now: ${sunmi.problem}.` : ''}` : 'The printer inside a SUNMI handheld. No Bluetooth needed.',
+      available: Boolean(NATIVE_APP && sunmi?.available),
+      why: NATIVE_APP ? (sunmi === null ? 'Looking for a built-in printer…' : 'This device has no SUNMI built-in printer.') : 'Only in the Park Patrol Android app on a SUNMI device.',
+    };
   if (NATIVE_APP)
     switch (m) {
       case 'bluetooth':
-        return { label: 'Bluetooth printer (direct)', sub: 'Pair the printer once in Android Settings â†’ Bluetooth, then choose it below. ESC/POS thermal printers.', available: true };
+        return { label: 'Bluetooth printer (direct)', sub: 'Pair the printer once in Android Settings → Bluetooth, then choose it below. ESC/POS thermal printers.', available: true };
       case 'rawbt':
         return { label: 'RawBT print service', sub: 'For Bluetooth LE, USB or Wi-Fi printers. Needs the free RawBT app (install it while online).', available: true };
       case 'share':
         return { label: 'Printer app via Share', sub: "Sends the notice image to the printer maker's app.", available: true };
       case 'system':
-        return { label: 'System print', sub: 'Android print dialog â€” Mopria or the makerâ€™s print plug-in.', available: true };
+        return { label: 'System print', sub: 'Android print dialog — Mopria or the maker’s print plug-in.', available: true };
     }
   switch (m) {
     case 'bluetooth':
@@ -118,7 +131,7 @@ export function methodInfo(m: PrintMethod): { label: string; sub: string; availa
         label: 'Bluetooth printer (direct)',
         sub: 'Pair once; prints straight from the app. ESC/POS thermal printers.',
         available: hasWebBluetooth(),
-        why: isIOS() ? 'iPhone Safari does not allow Bluetooth for web apps. Use â€œPrinter appâ€ or â€œAirPrintâ€ below, or open Park Patrol in the Bluefy browser.' : 'This browser has no Bluetooth access. Use Chrome on Android.',
+        why: isIOS() ? 'iPhone Safari does not allow Bluetooth for web apps. Use “Printer app” or “AirPrint” below, or open Park Patrol in the Bluefy browser.' : 'This browser has no Bluetooth access. Use Chrome on Android.',
       };
     case 'rawbt':
       return {
@@ -136,15 +149,42 @@ export function methodInfo(m: PrintMethod): { label: string; sub: string; availa
     case 'system':
       return {
         label: isIOS() ? 'AirPrint (system print)' : 'System print',
-        sub: isIOS() ? 'The iPhone print dialog â€” AirPrint printers.' : 'Android print service â€” Mopria or the makerâ€™s plug-in.',
+        sub: isIOS() ? 'The iPhone print dialog — AirPrint printers.' : 'Android print service — Mopria or the maker’s plug-in.',
         available: true,
       };
   }
 }
-export const METHODS: PrintMethod[] = ['bluetooth', 'rawbt', 'share', 'system'];
-export const recommendedMethod = (): PrintMethod => (NATIVE_APP || hasWebBluetooth() ? 'bluetooth' : isIOS() ? 'share' : isAndroid() ? 'rawbt' : 'system');
+export const METHODS: PrintMethod[] = ['sunmi', 'bluetooth', 'rawbt', 'share', 'system'];
+/** The methods worth showing on this phone: the SUNMI printer only where there is one. */
+export const visibleMethods = (): PrintMethod[] => METHODS.filter((m) => m !== 'sunmi' || methodInfo('sunmi').available);
+export const recommendedMethod = (): PrintMethod => (sunmi?.available ? 'sunmi' : NATIVE_APP || hasWebBluetooth() ? 'bluetooth' : isIOS() ? 'share' : isAndroid() ? 'rawbt' : 'system');
 
-/* â•â• Android app: paired printers â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* ══ Android app on a SUNMI handheld: the built-in printer ═══════════════ */
+/** null = not checked yet. */
+let sunmi: SunmiStatus | null = null;
+export const getSunmi = () => sunmi;
+/**
+ * Look for a SUNMI built-in printer (Android app, at start). When there is
+ * one and the guard has not picked a printer yet — or picked Bluetooth but
+ * never chose a device — it becomes this phone's printer, on 58 mm paper.
+ */
+export async function detectSunmi(): Promise<SunmiStatus | null> {
+  if (!NATIVE_APP) return null;
+  try {
+    sunmi = await FinePrinter.sunmiStatus();
+  } catch {
+    sunmi = { available: false, sunmiDevice: false, model: null, state: -1, problem: null, paper: 0, device: '' };
+  }
+  if (sunmi.available && (!storedChoice || (settings.method === 'bluetooth' && !settings.btId))) {
+    setPrinter({ method: 'sunmi', paper: sunmi.paper === 80 ? 80 : 58 });
+  } else {
+    settings = { ...settings }; // re-render the settings screen with the result
+    listeners.forEach((l) => l());
+  }
+  return sunmi;
+}
+
+/* ══ Android app: paired printers ═══════════════════════════════════════ */
 /** The phone's paired Bluetooth devices, printer-like ones first. */
 export async function listPairedPrinters(): Promise<PairedPrinter[]> {
   try {
@@ -156,8 +196,8 @@ export async function listPairedPrinters(): Promise<PairedPrinter[]> {
 }
 export const choosePrinter = (p: PairedPrinter) => setPrinter({ btName: p.name, btId: p.address });
 
-/* â•â• Bluetooth (Web Bluetooth, GATT) â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-/* Minimal typings â€” lib.dom has none for Web Bluetooth. */
+/* ══ Bluetooth (Web Bluetooth, GATT) ════════════════════════════════════ */
+/* Minimal typings — lib.dom has none for Web Bluetooth. */
 interface BtChar {
   properties: { write: boolean; writeWithoutResponse: boolean };
   writeValueWithoutResponse?(v: BufferSource): Promise<void>;
@@ -235,7 +275,7 @@ async function findWritable(server: BtServer): Promise<BtChar> {
       /* next */
     }
   }
-  throw new Error('This device has no printer data channel. Is it an ESC/POS thermal printer? Try â€œRawBTâ€ or â€œPrinter appâ€ instead.');
+  throw new Error('This device has no printer data channel. Is it an ESC/POS thermal printer? Try “RawBT” or “Printer app” instead.');
 }
 
 async function open(device: BtDevice) {
@@ -278,7 +318,7 @@ export function forgetBluetooth() {
 
 async function ensureLink() {
   if (link?.device.gatt?.connected) return link;
-  if (link) return open(link.device); // known this session â€” just reconnect
+  if (link) return open(link.device); // known this session — just reconnect
   // Paired before (an earlier session): Chrome can hand the device back without the chooser.
   if (settings.btId && bt().getDevices) {
     try {
@@ -295,7 +335,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Write in chunks. The usable packet size depends on the printer and phone
- * (BLE MTU), which the web cannot read â€” so start large and step down on the
+ * (BLE MTU), which the web cannot read — so start large and step down on the
  * first failure. Writes without response are paced so the printer's small
  * buffer is not overrun (that prints garbage).
  */
@@ -325,7 +365,7 @@ async function sendBt(bytes: Uint8Array, onProgress?: (f: number) => void) {
   l.chunk = size;
 }
 
-/* â•â• the other routes â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* ══ the other routes ═══════════════════════════════════════════════════ */
 function b64(bytes: Uint8Array) {
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -350,7 +390,7 @@ export async function shareImage(canvas: HTMLCanvasElement, name: string) {
   a.download = file.name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-  return 'Image saved â€” open it in your printer app';
+  return 'Image saved — open it in your printer app';
 }
 
 export async function systemPrint(canvas: HTMLCanvasElement, paper: Paper) {
@@ -366,8 +406,15 @@ const escposFor = (c: HTMLCanvasElement) => canvasToEscPos(c, { cut: settings.pa
 async function printNative(canvas: HTMLCanvasElement, name: string, method: PrintMethod, onProgress?: (f: number) => void): Promise<string> {
   try {
     switch (method) {
+      case 'sunmi': {
+        onProgress?.(0.1);
+        await FinePrinter.printSunmi({ data: b64(escposFor(canvas)) });
+        onProgress?.(1);
+        void detectSunmiQuiet();
+        return 'Printed on the built-in printer';
+      }
       case 'bluetooth': {
-        if (!settings.btId) throw new Error('Choose your printer first: Settings â†’ Fine printer â†’ Choose printer');
+        if (!settings.btId) throw new Error('Choose your printer first: Settings → Fine printer → Choose printer');
         onProgress?.(0.1);
         await FinePrinter.printEscPos({ address: settings.btId, data: b64(escposFor(canvas)) });
         onProgress?.(1);
@@ -388,10 +435,21 @@ async function printNative(canvas: HTMLCanvasElement, name: string, method: Prin
   }
 }
 
+/** Refresh the paper/cover state after a print, without changing the chosen method. */
+async function detectSunmiQuiet() {
+  try {
+    sunmi = await FinePrinter.sunmiStatus();
+  } catch {
+    /* keep the last state */
+  }
+}
+
 /** Print the notice picture by the chosen route. Resolves with a short status line. */
 export async function printCanvas(canvas: HTMLCanvasElement, name: string, method: PrintMethod = settings.method, onProgress?: (f: number) => void): Promise<string> {
   if (NATIVE_APP) return printNative(canvas, name, method, onProgress);
   switch (method) {
+    case 'sunmi':
+      throw new Error(methodInfo('sunmi').why);
     case 'bluetooth':
       await sendBt(escposFor(canvas), onProgress);
       return `Printed on ${settings.btName ?? 'the Bluetooth printer'}`;

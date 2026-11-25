@@ -25,6 +25,7 @@
 import type { Worker } from 'tesseract.js';
 import { emirateIn, findRows, parseRow, renderGreyCrop, renderGreyRow, renderRowMask, type Grey, type Row } from './plateCore';
 import { greyOf, greyToCanvas, loadBitmap } from './plateVision';
+import { readPlateNet, type NetRead } from './plateNet';
 
 export type Verdict = 'read' | 'unsure' | 'none';
 
@@ -343,11 +344,49 @@ async function readGrey(full: Grey, opts: { maxRows: number; maxPasses: number; 
   return { code, number: best.r.number, emirate, raw: best.r.raw, confidence: best.r.conf, verdict: best.r.verdict, passes: n.passes };
 }
 
-/** Read a still photo (the plate close-up, or a photo of the whole car). */
+/**
+ * Read a still photo (the plate close-up, or a photo of the whole car) with
+ * BOTH readers — the Tesseract reader above and the plate network
+ * (plateNet.ts) — and combine them. The rule is "fill in only what is
+ * certain": a number both readers give is filled in; when they disagree, or
+ * only the network sees one, it is offered as a suggestion for the guard.
+ */
 export async function readPlate(photo: Blob): Promise<PlateRead> {
   const img = await loadBitmap(photo);
   const g = greyOf(img, img.naturalWidth, img.naturalHeight, 1600);
-  return readGrey(g, { maxRows: 6, maxPasses: 9, surroundings: true });
+  const [t, n] = await Promise.all([
+    readGrey(g, { maxRows: 6, maxPasses: 9, surroundings: true }).catch((e: Error) => e),
+    withTimeout(readPlateNet(img, img.naturalWidth, img.naturalHeight), 15_000, 'Plate network').catch(() => null),
+  ]);
+  // One reader failing (e.g. Tesseract still starting on a slow device) leaves the other's suggestion.
+  if (t instanceof Error) {
+    if (!n?.number) throw t;
+    return combineReads(NONE(), n);
+  }
+  return combineReads(t, n);
+}
+
+/** Tesseract's reading + the network's → one verdict. Exported for tests. */
+export function combineReads(t: PlateRead, n: NetRead | null): PlateRead {
+  const net = n && n.number && n.number.length >= 2 ? n : null;
+  if (!net) return t;
+  const netSure = net.numberConf >= 0.9 && net.boxScore >= 0.4;
+  // The code from the network only when every code character is near-certain (it is not trained on UAE codes).
+  const netCode = net.code && net.codeConf >= 0.97 ? net.code : '';
+  if (t.number && t.number === net.number) {
+    // Two independent readers agree on the number: fill it in.
+    const code = t.code || netCode;
+    return { ...t, code, verdict: 'read', confidence: Math.max(t.confidence, Math.round(net.numberConf * 100)), raw: `${t.raw} | net ${net.text}` };
+  }
+  if (t.number && netSure) {
+    // They disagree: never fill in — offer Tesseract's reading as a suggestion.
+    return { ...t, verdict: 'unsure', confidence: Math.min(t.confidence, 55), raw: `${t.raw} | net ${net.text}` };
+  }
+  if (!t.number && netSure) {
+    // Only the network found a number (a far or tilted plate): a suggestion the guard confirms.
+    return { code: netCode, number: net.number, emirate: t.emirate, raw: `net ${net.text}`, confidence: Math.round(net.numberConf * 60), verdict: 'unsure', passes: t.passes };
+  }
+  return t;
 }
 
 /**
@@ -358,3 +397,6 @@ export async function readFrame(crop: HTMLCanvasElement): Promise<PlateRead> {
   const g = greyOf(crop, crop.width, crop.height, 1000);
   return readGrey(g, { maxRows: 2, maxPasses: 3, surroundings: false });
 }
+
+/* For scripts/test/plate-reader.mjs: read a photo from the console of a running app. */
+(globalThis as { __ppReadPlate?: typeof readPlate }).__ppReadPlate = readPlate;

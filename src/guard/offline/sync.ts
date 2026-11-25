@@ -272,6 +272,28 @@ export async function saveFines(changes: Record<string, number | null>, reason: 
   return body;
 }
 
+/**
+ * The pack the laptop hands over through the USB cable (src/guard/cable/dock.ts):
+ * the same outlook, hotspots and watch list an online phone fetches, plus the
+ * dashboard's exempt list — kept for offline use until the next plug-in.
+ */
+export async function adoptDockPack(p: Partial<FieldPack>) {
+  if (!p || !Array.isArray(p.watchlist)) return;
+  pack = {
+    engine: p.engine ?? 'Rules-based · from the laptop',
+    at: Date.now(),
+    area: p.area ?? '',
+    outlook: p.outlook ?? null,
+    hotspots: p.hotspots ?? [],
+    watchlist: p.watchlist,
+    exempt: p.exempt ?? [],
+    mine: [],
+  };
+  packLoaded = true;
+  await kvSet('fieldPack', pack);
+  packListeners.forEach((l) => l());
+}
+
 export async function refreshFieldPack(force = false) {
   if (CABLE_ONLY) return;
   if (!force && Date.now() - packFetchedAt < 60_000) return;

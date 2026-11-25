@@ -9,9 +9,14 @@
  * the penalty and pay-by date, the issuing officer, a verification code,
  * payment/appeal terms and a signature line. The header is the AUTHORITY set
  * in Settings — never the software vendor.
+ *
+ * BILINGUAL: every heading and label is printed in English and Arabic. Arabic
+ * is drawn as part of the picture (the canvas shapes and joins the letters),
+ * so it prints correctly on any thermal printer — no printer code page needed.
+ * The QR code stays English (it is what the device signs).
  */
 import QRCode from 'qrcode';
-import { typeById, areaById, emirateById } from '../../shared/catalog.js';
+import { typeById, areaById, emirateById, AREAS } from '../../shared/catalog.js';
 import { fineFor } from './fines';
 
 /** How a notice is laid out — set per phone in Settings → Fine printer. */
@@ -21,6 +26,10 @@ export interface NoticeLayout {
   department: string;
   footer: string;
   payDays: number;
+  /** Arabic header/footer; when empty, the Arabic for the default English text is used. */
+  authorityAr?: string;
+  departmentAr?: string;
+  footerAr?: string;
 }
 
 export const DEFAULT_FOOTER =
@@ -29,6 +38,14 @@ export const DEFAULT_FOOTER =
 export const DEFAULT_LAYOUT: NoticeLayout = { paper: 58, authority: 'Ministry of Interior', department: 'Traffic & Parking Control Section', footer: DEFAULT_FOOTER, payDays: 30 };
 /** Earlier default headers — a phone (or the dashboard) still carrying one moves to the current default. */
 const RETIRED_AUTHORITIES = ['Municipal Parking Enforcement'];
+export const DEFAULT_FOOTER_AR = 'تُدفع الغرامة خلال المدة المحددة في أي مركز دفع معتمد أو إلكترونياً بذكر رقم الإشعار. قد تترتب رسوم إضافية على الغرامات غير المدفوعة. للاعتراض، يُقدَّم التظلم خلال 15 يوماً من تاريخ الإصدار.';
+/** Arabic for the default English header lines (a site's own text needs its own Arabic, set in Settings). */
+const AR_DEFAULTS: Record<string, string> = {
+  'Ministry of Interior': 'وزارة الداخلية',
+  'Traffic & Parking Control Section': 'قسم مراقبة المرور والمواقف',
+  [DEFAULT_FOOTER]: DEFAULT_FOOTER_AR,
+};
+const arFor = (en: string, given?: string) => (given && given.trim()) || AR_DEFAULTS[en.trim()] || '';
 export const currentAuthority = (a: string | undefined) => (!a || RETIRED_AUTHORITIES.includes(a.trim()) ? DEFAULT_LAYOUT.authority : a);
 
 /**
@@ -66,6 +83,12 @@ export interface Notice {
   /** When this copy came off the printer (a reprint or office copy of an earlier notice). */
   printedAt?: number;
   specimen?: boolean;
+  /**
+   * The device's signature over the QR text ("PPN1.<device>.<signature>"),
+   * made when the notice is issued (src/guard/offline/noticeSign.ts). The
+   * laptop checks it: Violations → Verify notice.
+   */
+  verify?: string;
 }
 
 /** The record fields a notice is built from — a phone record or a server violation. */
@@ -133,6 +156,18 @@ const time = (t: number) => {
   return `${p2(d.getHours())}:${p2(d.getMinutes())}`;
 };
 const money = (n: number) => `AED ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** The text in the notice's QR code (and what the device signs, after "PPN1"). */
+export function noticeQrLines(n: Notice) {
+  return [
+    'PARKING PENALTY NOTICE',
+    `No: ${n.ref}`,
+    `Plate: ${plateText(n.plate)} (${n.plate.emirate})`,
+    `Offence: ${n.code} ${n.typeLabel}`,
+    `Fine: ${n.fine != null ? money(n.fine) : 'to be assessed'}`,
+    `Issued: ${new Date(n.issuedAt).toISOString()}`,
+    `Pay by: ${date(n.dueAt)}`,
+  ];
+}
 export const plateText = (p: Notice['plate']) => [p.emirate && p.emirate !== 'OTH' ? p.emirate : '', p.code, p.number].filter(Boolean).join(' ');
 
 const FONT = '"Lato", "Helvetica Neue", Arial, sans-serif';
@@ -195,6 +230,14 @@ class Strip {
     this.ctx.textAlign = 'left';
     return lines.length * step;
   }
+  /** Arabic text: right-to-left, right-aligned (or centred). */
+  ar(text: string, { size = 18, weight = 400, align = 'right' as 'right' | 'center', lh = 1.35 } = {}) {
+    if (!text) return 0;
+    this.ctx.direction = 'rtl';
+    const h = this.text(text, { size, weight, align, lh });
+    this.ctx.direction = 'ltr';
+    return h;
+  }
   gap(h: number) {
     this.y += Math.round(h * this.k);
   }
@@ -219,10 +262,10 @@ class Strip {
     this.gap(6);
   }
   /** Section caption: small caps between rules — the form's "boxes". */
-  section(title: string) {
+  section(title: string, titleAr = '') {
     this.gap(2);
     this.font(15, 700);
-    const t = title.toUpperCase();
+    const t = titleAr ? `${title.toUpperCase()}  ·  ${titleAr}` : title.toUpperCase();
     const tw = this.ctx.measureText(t).width;
     const mid = this.y + Math.round(9 * this.k);
     const gapX = Math.round(8 * this.k);
@@ -234,13 +277,30 @@ class Strip {
     this.y += Math.round(22 * this.k);
   }
   /** Label : value row — label column fixed, value wraps. */
-  kv(label: string, value: string, { size = 19, weight = 700 } = {}) {
+  kv(label: string, value: string, { size = 19, weight = 700, ar = '', valueAr = '' } = {}) {
     const col = Math.round(118 * this.k);
     const top = this.y;
     this.font(16, 400);
-    this.ctx.fillText(label, this.pad, top + Math.round((size - 16) * 0.6 * this.k));
-    const h = this.text(value, { size, weight, x: this.pad + col, w: this.W - 2 * this.pad - col, lh: 1.22 });
-    this.y = top + Math.max(h, Math.round(20 * this.k)) + Math.round(3 * this.k);
+    const ly = top + Math.round((size - 16) * 0.6 * this.k);
+    this.ctx.fillText(label, this.pad, ly);
+    let labelH = Math.round(20 * this.k);
+    if (ar) {
+      // The Arabic label under the English one, in the same column (right-aligned to it).
+      this.font(15, 400);
+      this.ctx.direction = 'rtl';
+      this.ctx.textAlign = 'right';
+      this.ctx.fillText(ar, this.pad + col - Math.round(8 * this.k), ly + Math.round(19 * this.k));
+      this.ctx.textAlign = 'left';
+      this.ctx.direction = 'ltr';
+      labelH = Math.round(41 * this.k);
+    }
+    let h = this.text(value, { size, weight, x: this.pad + col, w: this.W - 2 * this.pad - col, lh: 1.22 });
+    if (valueAr) {
+      this.ctx.direction = 'rtl';
+      h += this.text(valueAr, { size: Math.min(size, 18), weight: 400, x: this.pad + col, w: this.W - 2 * this.pad - col, lh: 1.3, align: 'right' });
+      this.ctx.direction = 'ltr';
+    }
+    this.y = top + Math.max(h, labelH) + Math.round(3 * this.k);
   }
   /** White text on a black bar — the notice title. */
   bar(lines: { t: string; size: number; weight?: number }[]) {
@@ -254,7 +314,9 @@ class Strip {
     ctx.textAlign = 'center';
     for (const l of lines) {
       this.font(l.size, l.weight ?? 700);
+      ctx.direction = /[؀-ۿ]/.test(l.t) ? 'rtl' : 'ltr';
       ctx.fillText(l.t, W / 2, yy);
+      ctx.direction = 'ltr';
       yy += Math.round(l.size * k * 1.25);
     }
     ctx.textAlign = 'left';
@@ -343,75 +405,95 @@ export async function renderNotice(n: Notice): Promise<HTMLCanvasElement> {
   const k = W / 384;
   const tall = document.createElement('canvas');
   tall.width = W;
-  tall.height = Math.round(2600 * k);
+  tall.height = Math.round(3400 * k);
   const p = new Strip(tall, W, k, Math.round(8 * k));
   const emirate = emirateById(n.plate.emirate) as { label: string } | undefined;
   const dueAt = n.dueAt;
   const payDays = Math.round((n.dueAt - n.issuedAt) / 86_400_000);
 
+  const emirateAr = (emirate as { labelAr?: string } | undefined)?.labelAr ?? '';
+  const typeAr = (typeById(n.typeId) as { labelAr?: string } | undefined)?.labelAr ?? '';
+  const areaAr = (AREAS as { label: string; labelAr?: string }[]).find((a) => a.label === n.areaLabel)?.labelAr ?? '';
+  const authority = currentAuthority(s.authority);
+
   p.gap(6);
   p.crest(46);
   // Notices issued under the old placeholder header re-draw under the current one.
-  p.text(currentAuthority(s.authority), { size: 21, weight: 700, align: 'center', upper: true, lh: 1.2 });
-  if (s.department) p.text(s.department, { size: 16, align: 'center', lh: 1.2 });
+  p.text(authority, { size: 21, weight: 700, align: 'center', upper: true, lh: 1.2 });
+  p.ar(arFor(authority, s.authorityAr), { size: 22, weight: 700, align: 'center', lh: 1.3 });
+  if (s.department) {
+    p.text(s.department, { size: 16, align: 'center', lh: 1.2 });
+    p.ar(arFor(s.department, s.departmentAr), { size: 16, align: 'center', lh: 1.3 });
+  }
   p.gap(4);
   p.rule('double');
   p.bar([
     { t: 'PARKING VIOLATION', size: 25 },
+    { t: 'مخالفة وقوف', size: 23 },
     { t: 'PENALTY NOTICE', size: 20 },
+    { t: 'إشعار غرامة', size: 19 },
   ]);
   p.gap(6);
-  p.kv('Notice No.', n.ref, { size: 20 });
-  p.kv('Date issued', `${date(n.issuedAt)}  ${time(n.issuedAt)}`);
+  p.kv('Notice No.', n.ref, { size: 20, ar: 'رقم الإشعار' });
+  p.kv('Date issued', `${date(n.issuedAt)}  ${time(n.issuedAt)}`, { ar: 'تاريخ الإصدار' });
   if (n.copy === 'duplicate' || n.copy === 'office') {
     p.gap(2);
-    p.bar([{ t: n.copy === 'office' ? 'OFFICE COPY' : 'DUPLICATE COPY', size: 17 }]);
+    p.bar(n.copy === 'office' ? [{ t: 'OFFICE COPY', size: 17 }, { t: 'نسخة المكتب', size: 16 }] : [{ t: 'DUPLICATE COPY', size: 17 }, { t: 'نسخة مكررة', size: 16 }]);
     if (n.printedAt) p.text(`Copy printed ${date(n.printedAt)}  ${time(n.printedAt)}`, { size: 14, align: 'center' });
     p.gap(4);
   }
 
-  p.section('Vehicle');
-  p.kv('Plate No.', plateText(n.plate) || 'Not recorded', { size: 26 });
-  p.kv('Registered', emirate?.label ?? n.plate.emirate ?? '—');
+  p.section('Vehicle', 'المركبة');
+  p.kv('Plate No.', plateText(n.plate) || 'Not recorded', { size: 26, ar: 'رقم اللوحة' });
+  p.kv('Registered', emirate?.label ?? n.plate.emirate ?? '—', { ar: 'جهة التسجيل', valueAr: emirateAr });
 
-  p.section('Offence');
-  p.kv('Code', n.code || '—');
-  p.kv('Offence', n.typeLabel);
-  if (n.details) p.kv('Details', n.details, { size: 17, weight: 400 });
-  p.kv('Observed', `${date(n.observedAt)}  ${time(n.observedAt)}`);
-  p.kv('Location', [n.areaLabel, n.landmark].filter(Boolean).join(' · ') || '—');
-  if (n.gps) p.kv('GPS', `${n.gps.lat.toFixed(5)}, ${n.gps.lng.toFixed(5)}${n.gps.demo ? ' (demo)' : ''}`, { size: 17, weight: 400 });
-  p.kv('Evidence', `${n.photos} photograph${n.photos === 1 ? '' : 's'} on record`, { size: 17, weight: 400 });
+  p.section('Offence', 'المخالفة');
+  p.kv('Code', n.code || '—', { ar: 'الرمز' });
+  p.kv('Offence', n.typeLabel, { ar: 'نوع المخالفة', valueAr: typeAr });
+  if (n.details) p.kv('Details', n.details, { size: 17, weight: 400, ar: 'التفاصيل' });
+  p.kv('Observed', `${date(n.observedAt)}  ${time(n.observedAt)}`, { ar: 'وقت الرصد' });
+  p.kv('Location', [n.areaLabel, n.landmark].filter(Boolean).join(' · ') || '—', { ar: 'الموقع', valueAr: areaAr });
+  if (n.gps) p.kv('GPS', `${n.gps.lat.toFixed(5)}, ${n.gps.lng.toFixed(5)}${n.gps.demo ? ' (demo)' : ''}`, { size: 17, weight: 400, ar: 'الإحداثيات' });
+  p.kv('Evidence', `${n.photos} photograph${n.photos === 1 ? '' : 's'} on record`, { size: 17, weight: 400, ar: 'الأدلة', valueAr: `${n.photos} صورة محفوظة` });
 
-  p.section('Penalty');
+  p.section('Penalty', 'الغرامة');
   p.box(() => {
     p.text('FINE AMOUNT', { size: 16, weight: 700, align: 'center' });
+    p.ar('قيمة الغرامة', { size: 17, weight: 700, align: 'center', lh: 1.25 });
     p.gap(2);
     p.text(n.fine != null ? money(n.fine) : 'TO BE ASSESSED', { size: n.fine != null ? 34 : 26, weight: 700, align: 'center', lh: 1.15 });
+    p.ar(n.fine != null ? `${n.fine.toLocaleString('en-US')} درهم` : 'تُحدَّد لاحقاً', { size: 20, weight: 700, align: 'center', lh: 1.3 });
   });
   p.gap(8);
-  p.kv('Pay by', `${date(dueAt)}  (${payDays} days)`);
+  p.kv('Pay by', `${date(dueAt)}  (${payDays} days)`, { ar: 'آخر موعد للدفع', valueAr: `خلال ${payDays} يوماً` });
 
-  p.section('Issuing officer');
-  p.kv('Officer', n.officerName);
-  p.kv('Officer ID', n.officerId.toUpperCase());
+  p.section('Issuing officer', 'المفتش');
+  p.kv('Officer', n.officerName, { ar: 'الاسم' });
+  p.kv('Officer ID', n.officerId.toUpperCase(), { ar: 'الرقم' });
 
   p.gap(6);
   p.rule('dashed');
-  p.qr(['PARKING PENALTY NOTICE', `No: ${n.ref}`, `Plate: ${plateText(n.plate)} (${n.plate.emirate})`, `Offence: ${n.code} ${n.typeLabel}`, `Fine: ${n.fine != null ? money(n.fine) : 'to be assessed'}`, `Issued: ${new Date(n.issuedAt).toISOString()}`, `Pay by: ${date(dueAt)}`].join('\n'), 176);
+  // Signed notices carry a longer code: print it larger so each dot stays readable on thermal paper.
+  p.qr([...noticeQrLines(n), ...(n.verify ? [`Verify: ${n.verify}`] : [])].join('\n'), n.verify ? 250 : 176);
   p.text('Scan to verify this notice', { size: 15, align: 'center' });
+  p.ar('امسح الرمز للتحقق من الإشعار', { size: 15, align: 'center', lh: 1.3 });
   p.gap(4);
   p.rule('dashed');
   p.text(s.footer || '', { size: 15, lh: 1.3 });
+  if (s.footer) {
+    p.gap(4);
+    p.ar(arFor(s.footer, s.footerAr), { size: 16, lh: 1.45 });
+  }
   p.gap(22);
   p.font(15, 400);
   const sigW = Math.round(170 * k);
   p.ctx.fillRect(W - p.pad - sigW, p.y, sigW, Math.max(1, Math.round(1.5 * k)));
   p.gap(4);
-  p.text("Officer's signature", { size: 14, align: 'right' });
+  p.text("Officer's signature  ·  توقيع المفتش", { size: 14, align: 'right' });
   p.gap(6);
   p.rule('heavy');
   p.text('This notice was issued electronically and is valid without a stamp. Keep it for your records.', { size: 13, align: 'center', lh: 1.25 });
+  p.ar('صدر هذا الإشعار إلكترونياً وهو صالح دون ختم. احتفظ به.', { size: 14, align: 'center', lh: 1.35 });
   p.gap(8);
   if (n.specimen) p.stamp('TEST PRINT', Math.round(200 * k), p.y - Math.round(120 * k));
   else if (n.copy === 'preview') p.stamp('NOT ISSUED', Math.round(200 * k), p.y - Math.round(120 * k));

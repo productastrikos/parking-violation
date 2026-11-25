@@ -17,7 +17,7 @@ const sameOrigin = () => (typeof window === 'undefined' ? '' : window.location.o
 export const API_URL: string = ((import.meta.env.VITE_API_URL as string | undefined) ?? '').replace(/\/$/, '');
 export const SOCKET_URL: string = ((import.meta.env.VITE_SOCKET_URL as string | undefined) ?? '').replace(/\/$/, '') || API_URL || sameOrigin();
 /** Shown in Settings and reported by each phone (Field Team page), so a redeploy can be confirmed per device. */
-export const APP_VERSION_NUMBER = '1.2';
+export const APP_VERSION_NUMBER = '1.3';
 export const APP_VERSION = `${APP_VERSION_NUMBER} · ${buildLabel()}`;
 
 /** The installable phone app (Android APK built with Capacitor, `npm run android:build`). */
@@ -196,6 +196,25 @@ export interface Offender {
   areas?: Record<string, number>;
   ids?: string[];
   escalation: string;
+  /** On the dashboard's watch list, with its reason. */
+  listed?: string;
+}
+/** A plate the dashboard marked exempt (staff, VIP, People of Determination permit): warn — do not fine. */
+export interface ExemptPlate {
+  key: string;
+  plate: Plate;
+  reason: string;
+  until: string | null;
+}
+export interface PlateListEntry {
+  key: string;
+  plate: Plate;
+  reason: string;
+  until: string | null;
+  addedAt: number;
+  addedBy: string;
+  updatedAt?: number;
+  updatedBy?: string;
 }
 export interface Anomaly {
   kind: string;
@@ -224,6 +243,8 @@ export interface FieldPack {
   outlook: (AreaForecast & { topTypes: { id: string; label: string; n: number }[]; trendPct: number; count7: number }) | null;
   hotspots: { areaId: string; label: string; count7: number; trendPct: number; peakWindow: string; topTypes: { id: string; label: string; n: number }[] }[];
   watchlist: Offender[];
+  /** Exempt plates (from the dashboard, via the USB handover). */
+  exempt?: ExemptPlate[];
   mine: { id: string; status: Status; voided: boolean; voidReason?: string; correction: Violation['correction']; edited: boolean; plate: Plate; type: string }[];
   fines?: FineSchedule;
   /** This guard's patrol routes (online phones; offline phones scan them from the dashboard). */
@@ -246,6 +267,60 @@ export interface Device {
   firstSeen?: number;
   pendingAtHello?: number;
   position?: { lat: number; lng: number; accuracy: number | null; demo: boolean; at: number };
+  health?: DeviceHealthReport;
+}
+
+/** USB dock (automatic handover when a device is plugged into the laptop) — server/lib/dock.js. */
+export type DockPhase = 'new' | 'checking' | 'unauthorized' | 'offline' | 'no-app' | 'installing' | 'ready' | 'waking' | 'syncing' | 'done' | 'warning' | 'error';
+export interface DockDevice {
+  serial: string;
+  state: string;
+  phase: DockPhase;
+  message: string;
+  model: string | null;
+  manufacturer: string | null;
+  android: string | null;
+  appInstalled?: boolean;
+  appVersion: string | null;
+  label: string | null;
+  guard: { id: string; name: string } | null;
+  waiting: { tickets: number; patrols: number } | null;
+  health: DeviceHealthReport | null;
+  progress: { startedAt: number; total: number; created: number; duplicate: number; failed: number; patrols: number } | null;
+  last: { at: number; created: number; duplicate: number; failed: number; patrols: number; archived: number | null } | null;
+  connectedAt: number;
+}
+/** Storage and battery as a device reported them at its last plug-in. */
+export interface DeviceHealthReport {
+  storageFree?: number;
+  storageTotal?: number;
+  batteryPct?: number;
+  batteryTempC?: number;
+  charging?: boolean;
+  tickets?: number;
+  archived?: number;
+  at: number;
+}
+export interface DockStatus {
+  adb: { found: boolean; version: string | null; error: string | null };
+  apk: boolean;
+  auto: boolean;
+  devices: DockDevice[];
+}
+export interface Handover {
+  id: string;
+  at: number;
+  serial: string;
+  device: string;
+  guard: { id: string; name: string } | null;
+  startedAt: number | null;
+  sent: number;
+  duplicate: number;
+  failed: number;
+  patrols: number;
+  archived?: number | null;
+  result: 'ok' | 'partial' | 'interrupted';
+  note?: string;
 }
 
 export interface Stats {
@@ -284,6 +359,8 @@ export interface ViolationType {
   id: string;
   label: string;
   short: string;
+  labelAr?: string;
+  shortAr?: string;
   severity: Severity;
   icon: string;
   /** Offence code printed on the notice. */
@@ -294,6 +371,7 @@ export interface ViolationType {
 export interface Area {
   id: string;
   label: string;
+  labelAr?: string;
   lat: number;
   lng: number;
 }
@@ -301,8 +379,8 @@ export interface Area {
 /* ── catalogue (bundled copy of shared/catalog.js — works offline) ─────── */
 export const VIOLATION_TYPES = catalog.VIOLATION_TYPES as ViolationType[];
 export const AREAS = catalog.AREAS as Area[];
-export const EMIRATES = catalog.EMIRATES as { id: string; label: string }[];
-export const STATUSES = catalog.STATUSES as { id: Status; label: string }[];
+export const EMIRATES = catalog.EMIRATES as { id: string; label: string; labelAr?: string }[];
+export const STATUSES = catalog.STATUSES as { id: Status; label: string; labelAr?: string }[];
 export const CITY = catalog.CITY as { name: string; lat: number; lng: number; zoom: number };
 export const typeOf = (id: string) => VIOLATION_TYPES.find((t) => t.id === id);
 export const areaOf = (id: string) => AREAS.find((a) => a.id === id);

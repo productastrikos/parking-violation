@@ -33,7 +33,7 @@ export function PlateChip({ plate, large = false }: { plate?: Plate; large?: boo
   if (!plate || (!plate.number && !plate.code)) return <span className="chip">No plate</span>;
   const em = plate.emirate && plate.emirate !== 'OTH' ? plate.emirate : '';
   return (
-    <span className={`plate${large ? ' plate-lg' : ''}`} title={emirateOf(plate.emirate)?.label}>
+    <span className={`plate${large ? ' plate-lg' : ''}`} title={emirateOf(plate.emirate)?.label} translate="no">
       {em && <span className="plate-em">{em}</span>}
       {plate.code && <span className="plate-code">{plate.code}</span>}
       <span>{plate.number || '?'}</span>
