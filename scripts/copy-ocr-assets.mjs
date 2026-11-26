@@ -59,7 +59,15 @@ const MODELS = [
 ];
 const { createHash } = await import('node:crypto');
 const sha = (f) => createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+/* The UAE-trained reader (fine-tuned from cct_s_v2_global on UAE plates — see
+   tools/anpr-train/README.md) lives in the repo and replaces the generic one. */
+const uaeReader = path.join(root, 'models', 'anpr', 'plate-reader-uae.onnx');
+if (fs.existsSync(uaeReader)) {
+  fs.copyFileSync(uaeReader, path.join(anprOut, 'plate-reader.onnx'));
+  console.log('[anpr] plate-reader.onnx = UAE-trained reader (models/anpr)');
+}
 for (const m of MODELS) {
+  if (m.file === 'plate-reader.onnx' && fs.existsSync(uaeReader)) continue;
   const dest = path.join(anprOut, m.file);
   if (fs.existsSync(dest) && sha(dest) === m.sha256) continue;
   try {

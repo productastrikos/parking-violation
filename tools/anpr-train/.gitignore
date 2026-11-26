@@ -1,0 +1,10 @@
+# generated or downloaded: rebuild with the steps in README.md
+.venv/
+base/
+data/
+runs/
+snaps/
+real/img/
+real/crops/
+real/crops.csv
+real/eval_photos.csv

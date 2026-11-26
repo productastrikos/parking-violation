@@ -68,18 +68,21 @@ const want = (f) => {
   const m = /-(\d{1,2}|[A-Z]{1,2})-(\d{1,5})/.exec(f);
   return { code: m[1], number: m[2] };
 };
+// PLATES_CSV=path/to/list.csv (columns: path,code,number) reads those photos instead of test-plates/.
+const listFile = process.env.PLATES_CSV;
+const listed = listFile ? fs.readFileSync(listFile, 'utf8').trim().split(/\r?\n/).slice(1).map((l) => l.split(',')).map(([p, code, number]) => ({ p, code, number })) : null;
 let wrongFilled = 0;
 let numberRight = 0;
-const files = fs.readdirSync(PLATES).filter((f) => f.endsWith('.jpg')).sort();
+const files = listed ? listed.map((x) => x.p) : fs.readdirSync(PLATES).filter((f) => f.endsWith('.jpg')).sort();
 console.log('');
 for (const f of files) {
-  const b64 = fs.readFileSync(path.join(PLATES, f)).toString('base64');
+  const b64 = fs.readFileSync(listed ? f : path.join(PLATES, f)).toString('base64');
   const r = await evaluate(`(async () => { const b = await (await fetch('data:image/jpeg;base64,${b64}')).blob(); const t0 = performance.now(); const r = await window.__ppReadPlate(b); return { ...r, ms: Math.round(performance.now() - t0) }; })()`);
-  const w = want(f);
+  const w = listed ? listed.find((x) => x.p === f) : want(f);
   const ok = r.number === w.number;
   if (ok) numberRight += 1;
   if (r.verdict === 'read' && !ok) wrongFilled += 1;
-  console.log(`  ${ok ? 'ok ' : r.verdict === 'read' ? 'BAD' : '-- '} ${f.padEnd(38)} ${r.verdict.padEnd(6)} ${(r.code || '·').padStart(2)} ${(r.number || '—').padEnd(6)} (want ${w.code} ${w.number})  ${r.ms} ms   ${r.raw ?? ''}`);
+  console.log(`  ${ok ? 'ok ' : r.verdict === 'read' ? 'BAD' : '-- '} ${path.basename(f).padEnd(38)} ${r.verdict.padEnd(6)} ${(r.code || '·').padStart(2)} ${(r.number || '—').padEnd(6)} (want ${w.code} ${w.number})  ${r.ms} ms   ${r.raw ?? ''}`);
 }
 console.log(`\n  number right ${numberRight}/${files.length} · wrong number filled in: ${wrongFilled}\n`);
 ws.close();

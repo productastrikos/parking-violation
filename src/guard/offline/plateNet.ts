@@ -9,13 +9,17 @@
  *                           (fast-plate-ocr CCT-S v2 "global", MIT): 10 slots
  *                           of 0-9 A-Z, each with its own confidence.
  *
- * The reader is not trained on UAE plates: on our test plates it reads the
- * NUMBER reliably, the small CODE only sometimes. So it never fills the form
- * on its own — plateOcr.ts uses it as a second opinion next to the Tesseract
- * reader: a number both readers agree on is filled in; a disagreement becomes
- * a suggestion the guard confirms. Files: public/anpr, public/ort (placed by
- * scripts/copy-ocr-assets.mjs). If anything is missing, this returns null and
- * the app reads plates exactly as before.
+ * The app ships a UAE-trained reader (models/anpr/plate-reader-uae.onnx,
+ * fine-tuned from the global one — tools/anpr-train/README.md). Its 10 slots
+ * are laid out as CODE (slots 0-1) + NUMBER (slots 2..), and it also guesses
+ * the emirate (8 classes). It is recognised by its 8-class region output;
+ * with the generic reader the old parser runs instead.
+ * plateOcr.ts decides how far each reading is trusted: agreement with
+ * Tesseract is filled in; the UAE reader alone fills in only when it is very
+ * sure; it can veto a Tesseract number it disagrees with (→ suggestion); every
+ * other case is a suggestion the guard confirms. Files: public/anpr,
+ * public/ort (placed by scripts/copy-ocr-assets.mjs). If anything is missing,
+ * this returns null and the app reads plates with Tesseract alone.
  */
 /* The few parts of ONNX Runtime Web used here. */
 interface Tensor {
@@ -82,7 +86,38 @@ export interface NetRead {
   number: string;
   codeConf: number;
   numberConf: number;
+  /** Emirate from the UAE reader's emirate head (null for the generic reader). */
+  emirate: string | null;
+  emirateConf: number;
+  /** True when the UAE-trained reader produced this (its confidences can be trusted more). */
+  uae: boolean;
   ms: number;
+}
+
+/* The UAE-trained reader's emirate head, in training order (anpr-train cfg/uae_plate_config.yaml). */
+const UAE_REGIONS = ['AbuDhabi', 'Dubai', 'Sharjah', 'Ajman', 'RAK', 'Fujairah', 'UAQ', 'Unknown'] as const;
+/** The reader's emirate → the app's emirate id (shared/catalog.js EMIRATES). */
+const EMIRATE_IDS: Record<string, string> = { AbuDhabi: 'AD', Dubai: 'DXB', Sharjah: 'SHJ', Ajman: 'AJM', RAK: 'RAK', Fujairah: 'FUJ', UAQ: 'UAQ' };
+export const emirateId = (k: string | null) => (k && EMIRATE_IDS[k]) || null;
+
+/**
+ * The UAE-trained reader writes fixed slots: 0–1 the code (left-justified,
+ * '_' = empty), 2… the number, then '_' padding. So "5_12345___" is code 5,
+ * number 12345: no guessing where the code ends. The number's confidence is
+ * its weakest digit AND the pad right after it (a dropped last digit shows up
+ * there), so a short read cannot look sure.
+ */
+export function parseUaeSlots(slots: string[], conf: number[]) {
+  const codeChars = slots.slice(0, 2).filter((c) => c !== '_').join('');
+  const rest = slots.slice(2).join('');
+  const m = /^(\d{1,5})_*$/.exec(rest);
+  if (!m) return { code: '', number: '', codeConf: 0, numberConf: 0 };
+  const number = m[1];
+  let numberConf = Math.min(...conf.slice(2, 2 + number.length));
+  if (2 + number.length < slots.length) numberConf = Math.min(numberConf, conf[2 + number.length]);
+  const code = /^([A-Z]{1,2}|\d{1,2})$/.test(codeChars) ? codeChars : '';
+  const codeConf = code ? Math.min(...conf.slice(0, 2)) : 0;
+  return { code, number, codeConf, numberConf };
 }
 
 function canvasOf(w: number, h: number) {
@@ -178,18 +213,32 @@ export async function readPlateNet(img: CanvasImageSource & { width: number; hei
   const plate = (recOut.plate ?? recOut[s.rec.outputNames[0]]) as Tensor;
   const pd = plate.data as Float32Array;
   const n = ALPHABET.length;
-  let text = '';
-  const conf: number[] = [];
+  const slots: string[] = [];
+  const slotConf: number[] = [];
   for (let slot = 0; slot < SLOTS; slot++) {
     let bi = 0;
     for (let k = 1; k < n; k++) if (pd[slot * n + k] > pd[slot * n + bi]) bi = k;
-    const ch = ALPHABET[bi];
-    if (ch === '_') continue;
-    text += ch;
-    conf.push(pd[slot * n + bi]);
+    slots.push(ALPHABET[bi]);
+    slotConf.push(pd[slot * n + bi]);
   }
-  const parsed = parseUae(text, conf);
-  return { text, conf, boxScore, box: { x: bx, y: by, w: bw, h: bh }, ...parsed, ms: Math.round(performance.now() - t0) };
+  const box = { x: bx, y: by, w: bw, h: bh };
+  const ms = Math.round(performance.now() - t0);
+  const region = recOut.region as Tensor | undefined;
+  if (region && region.dims[region.dims.length - 1] === UAE_REGIONS.length) {
+    // The UAE-trained reader: fixed slots, emirate head.
+    const rd = region.data as Float32Array;
+    let ri = 0;
+    for (let k = 1; k < UAE_REGIONS.length; k++) if (rd[k] > rd[ri]) ri = k;
+    return { text: slots.join(''), conf: slotConf, boxScore, box, ...parseUaeSlots(slots, slotConf), emirate: UAE_REGIONS[ri], emirateConf: rd[ri], uae: true, ms };
+  }
+  let text = '';
+  const conf: number[] = [];
+  slots.forEach((ch, i) => {
+    if (ch === '_') return;
+    text += ch;
+    conf.push(slotConf[i]);
+  });
+  return { text, conf, boxScore, box, ...parseUae(text, conf), emirate: null, emirateConf: 0, uae: false, ms };
 }
 
 /* For tests: run the network alone from the console of a running app. */

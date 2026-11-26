@@ -34,6 +34,28 @@ numbers filled in, 0 plates invented**. The two misses are a ~30 px plate (offer
 far-away pickup (nothing read). The code letter is filled only when it reads clearly; otherwise the guard
 types it. A plate that is tiny in the photo, at night or badly angled may need a closer shot or typing.
 
+## UAE-trained reader (26 Nov 2026)
+
+The plate network's reader is now **trained on UAE plates** (fine-tuned from fast-plate-ocr's global model
+on 45,000 synthetic plates drawn to the real designs of all seven emirates, plus 42 real plate crops).
+It reads the **code and the number separately**, so codes like `13`, `BB`, `A` come out right. How it was
+trained and how to retrain it: `tools/anpr-train/README.md`.
+
+Measured with the whole app (`PLATES_CSV=… node scripts/test/plate-reader.mjs`) on **61 real UAE photos the
+model never saw in training** (Wikimedia Commons), plus the 8 test plates here:
+
+| | Before (generic reader) | UAE-trained reader |
+|---|---|---|
+| Number right (filled in or suggested) | 38/61 | **47/61** |
+| Filled in by itself, right | 28 | **37** |
+| **Wrong number filled in** | **4** | **0** |
+| Code filled in | 14 | **25** |
+| Test plates (this folder) | 8/8 | 8/8, 0 wrong |
+
+Trust rules (`src/guard/offline/plateOcr.ts`): the UAE reader alone fills in the number only at confidence
+≥ 0.94 (every wrong real reading scored ≤ 0.89); if it disagrees with Tesseract, the number becomes a
+suggestion instead of being filled in. The emirate guess is not used yet: it is right only about 3 times in 4.
+
 ## Testing on an iPhone
 
 1. Use the **deployed** URL (`https://parking.astrikos.xyz:8443/app`) in **Safari**. Offline mode and the

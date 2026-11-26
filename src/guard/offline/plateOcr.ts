@@ -25,7 +25,7 @@
 import type { Worker } from 'tesseract.js';
 import { emirateIn, findRows, parseRow, renderGreyCrop, renderGreyRow, renderRowMask, type Grey, type Row } from './plateCore';
 import { greyOf, greyToCanvas, loadBitmap } from './plateVision';
-import { readPlateNet, type NetRead } from './plateNet';
+import { emirateId, readPlateNet, type NetRead } from './plateNet';
 
 export type Verdict = 'read' | 'unsure' | 'none';
 
@@ -366,27 +366,52 @@ export async function readPlate(photo: Blob): Promise<PlateRead> {
   return combineReads(t, n);
 }
 
+/*
+ * Trust levels for the UAE-trained reader (measured on held-out real UAE plates
+ * in anpr-train/evaluate.py — see test-plates/README.md "UAE-trained reader").
+ * NET_ALONE: the reader by itself may fill the number in, with no second opinion.
+ * NET_CODE:  its code is used (it reads UAE codes well; the generic one did not).
+ * NET_EMIRATE: its emirate guess is used when the plate text named none. OFF (above 1):
+ *   on real plates its sure guesses were wrong too often (synthetic designs only go so far).
+ */
+// Epoch-6 model: every wrong real read scored <= 0.89, most right ones 0.94-0.96.
+const NET_ALONE = 0.94;
+const NET_CODE = 0.9;
+const NET_EMIRATE = 1.01;
+
 /** Tesseract's reading + the network's → one verdict. Exported for tests. */
 export function combineReads(t: PlateRead, n: NetRead | null): PlateRead {
-  const net = n && n.number && n.number.length >= 2 ? n : null;
-  if (!net) return t;
+  const net = n && n.number && n.number.length >= 1 ? n : null;
+  // The UAE reader saw the plate but does not back Tesseract's number: Tesseract alone may not fill it in.
+  // (On real UAE photos every wrong fill-in came from Tesseract reading alone.)
+  const vetoed = !!n?.uae && n.boxScore >= 0.4 && t.verdict === 'read' && t.number !== n.number;
+  if (!net) return vetoed ? { ...t, verdict: 'unsure', confidence: Math.min(t.confidence, 55) } : t;
   const netSure = net.numberConf >= 0.9 && net.boxScore >= 0.4;
-  // The code from the network only when every code character is near-certain (it is not trained on UAE codes).
-  const netCode = net.code && net.codeConf >= 0.97 ? net.code : '';
+  const netAlone = net.uae && net.numberConf >= NET_ALONE && net.boxScore >= 0.4;
+  // The generic reader's code only when near-certain; the UAE reader's at its own (measured) level.
+  const netCode = net.code && net.codeConf >= (net.uae ? NET_CODE : 0.97) ? net.code : '';
+  const netEmirate = net.uae && net.emirateConf >= NET_EMIRATE ? emirateId(net.emirate) : null;
+  const emirate = t.emirate || netEmirate;
+  const raw = `${t.raw ? `${t.raw} | ` : ''}net ${net.text}`;
   if (t.number && t.number === net.number) {
     // Two independent readers agree on the number: fill it in.
-    const code = t.code || netCode;
-    return { ...t, code, verdict: 'read', confidence: Math.max(t.confidence, Math.round(net.numberConf * 100)), raw: `${t.raw} | net ${net.text}` };
+    const code = (net.uae && netCode) || t.code || netCode;
+    return { ...t, code, emirate, verdict: 'read', confidence: Math.max(t.confidence, Math.round(net.numberConf * 100)), raw };
+  }
+  if (netAlone) {
+    // The UAE reader is near-certain: it fills the number in, even where Tesseract saw nothing or misread.
+    return { code: netCode, number: net.number, emirate, raw, confidence: Math.round(net.numberConf * 100), verdict: 'read', passes: t.passes };
   }
   if (t.number && netSure) {
-    // They disagree: never fill in — offer Tesseract's reading as a suggestion.
-    return { ...t, verdict: 'unsure', confidence: Math.min(t.confidence, 55), raw: `${t.raw} | net ${net.text}` };
+    // They disagree: never fill in. Suggest the UAE reader's number (it is the better reader), else Tesseract's.
+    if (net.uae) return { code: netCode || t.code, number: net.number, emirate, raw, confidence: 55, verdict: 'unsure', passes: t.passes };
+    return { ...t, verdict: 'unsure', confidence: Math.min(t.confidence, 55), raw };
   }
-  if (!t.number && netSure) {
+  if (!t.number && (netSure || (net.uae && net.numberConf >= 0.5 && net.boxScore >= 0.4))) {
     // Only the network found a number (a far or tilted plate): a suggestion the guard confirms.
-    return { code: netCode, number: net.number, emirate: t.emirate, raw: `net ${net.text}`, confidence: Math.round(net.numberConf * 60), verdict: 'unsure', passes: t.passes };
+    return { code: netCode, number: net.number, emirate, raw, confidence: Math.round(net.numberConf * 60), verdict: 'unsure', passes: t.passes };
   }
-  return t;
+  return vetoed ? { ...t, verdict: 'unsure', confidence: Math.min(t.confidence, 55), raw } : t;
 }
 
 /**
