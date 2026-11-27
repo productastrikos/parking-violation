@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   AlertTriangle, Camera, CheckCircle2, ChevronRight, Eye, EyeOff, Home, List, Loader2, Lock, LogOut, PlusSquare, RefreshCw, Settings, Share, Smartphone, Trash2,
-  User as UserIcon, Wifi, WifiOff, X, RotateCcw, UploadCloud, Hourglass, Info, Pencil, Flag, Sparkles, TrendingUp, TrendingDown, Siren, Search, FlaskConical, Crosshair,   Moon, Sun, Ban, Gavel, Clock, Printer, Usb, HelpCircle, BadgeInfo, Archive, Languages,
+  User as UserIcon, Wifi, WifiOff, X, RotateCcw, UploadCloud, Hourglass, Info, Pencil, Flag, Sparkles, TrendingUp, TrendingDown, Siren, Search, FlaskConical, Crosshair,   Moon, Sun, Ban, Gavel, Clock, Printer, Usb, HelpCircle, BadgeInfo, Archive, Languages, ShieldCheck,
 } from 'lucide-react';
 import { setLang, useLang } from '../lib/i18n';
 import { registerSW } from 'virtual:pwa-register';
@@ -35,8 +35,9 @@ import {
 import { useGpsMode, setGpsMode, wasAutoSwitched } from './offline/location';
 import { warmUpOcr } from './offline/plateOcr';
 import { warmUpPlateNet } from './offline/plateNet';
+import { warmUpLicense, licenseSnapshot, subscribeLicense, refreshLicense, applyKey, expiryLabel, type LicenseStatus } from './offline/license';
 import CaptureFlow from './CaptureFlow';
-import { Confirm, AskReason } from './Sheet';
+import { Sheet, Confirm, AskReason } from './Sheet';
 import { PrintSheet, PrinterSettingsSection, FineScheduleSection } from './PrintNotice';
 import { CableSheet } from './CableSheet';
 import { DockBanner } from './DockBanner';
@@ -51,6 +52,7 @@ import './guard.css';
 type Tab = 'home' | 'records' | 'patrol' | 'settings';
 
 const useSync = () => useSyncExternalStore(subscribe, getStatus);
+const useLicense = () => useSyncExternalStore(subscribeLicense, licenseSnapshot);
 
 /** Forecasts are rates; a guard reads whole numbers. */
 const approx = (n: number) => (n < 0.95 ? '<1' : `~${Math.round(n)}`);
@@ -162,6 +164,7 @@ export default function GuardApp() {
       void connectSocket();
       warmUpOcr();
       warmUpPlateNet(); // the second plate reader (on-device network)
+      warmUpLicense(); // check the subscription date
       void refreshFieldPack(true);
     } else disconnectSocket();
   }, [session]);
@@ -361,6 +364,10 @@ function Shell({ session, onSignOut }: { session: Session; onSignOut: () => void
   const [printId, setPrintId] = useState<string | null>(null);
   const [cableIds, setCableIds] = useState<string[] | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'warn' } | null>(null);
+  const [subOpen, setSubOpen] = useState(false);
+  const lic = useLicense();
+  // New fines need an active subscription; editing and handing over existing tickets never do.
+  const newFine = useCallback(() => (lic.active ? setCapturing({}) : setSubOpen(true)), [lic.active]);
   const recs = useRecords();
   const sync = useSync();
   const sw = useSw();
@@ -437,11 +444,13 @@ function Shell({ session, onSignOut }: { session: Session; onSignOut: () => void
           <HomeTab
             session={session}
             recs={recs}
-            onRecord={() => setCapturing({})}
+            onRecord={newFine}
             onOpen={(r) => setOpenId(r.id)}
             onAll={() => setTab('records')}
             onPatrol={() => setTab('patrol')}
             onCable={(ids) => setCableIds(ids)}
+            lic={lic}
+            onSubscribe={() => setSubOpen(true)}
           />
         )}
         {tab === 'records' && <RecordsTab recs={recs} onOpen={(r) => setOpenId(r.id)} />}
@@ -453,7 +462,7 @@ function Shell({ session, onSignOut }: { session: Session; onSignOut: () => void
         <NavBtn icon={<Home size={21} />} label="Home" active={tab === 'home'} onClick={() => setTab('home')} />
         <NavBtn icon={<List size={21} />} label="Records" active={tab === 'records'} onClick={() => setTab('records')} badge={sync.pending || undefined} />
         <div className="g-fab-slot">
-          <button className="g-fab" onClick={() => setCapturing({})} aria-label="Record a violation">
+          <button className="g-fab" onClick={newFine} aria-label="Record a violation">
             <Camera size={26} />
           </button>
         </div>
@@ -464,6 +473,11 @@ function Shell({ session, onSignOut }: { session: Session; onSignOut: () => void
       {open && (
         <RecordSheet
           rec={open}
+          lic={lic}
+          onSubscribe={() => {
+            setOpenId(null);
+            setSubOpen(true);
+          }}
           onClose={() => setOpenId(null)}
           onEdit={() => {
             setOpenId(null);
@@ -510,6 +524,7 @@ function Shell({ session, onSignOut }: { session: Session; onSignOut: () => void
           {toast.text}
         </div>
       )}
+      {subOpen && <SubscriptionSheet lic={lic} onClose={() => setSubOpen(false)} />}
     </div>
   );
 }
@@ -528,8 +543,8 @@ function NavBtn({ icon, label, active, onClick, badge }: { icon: React.ReactNode
 
 /* ── home ───────────────────────────────────────────────────────────────── */
 function HomeTab({
-  session, recs, onRecord, onOpen, onAll, onPatrol, onCable,
-}: { session: Session; recs: LocalRecord[]; onRecord: () => void; onOpen: (r: LocalRecord) => void; onAll: () => void; onPatrol: () => void; onCable: (ids: string[]) => void }) {
+  session, recs, onRecord, onOpen, onAll, onPatrol, onCable, lic, onSubscribe,
+}: { session: Session; recs: LocalRecord[]; onRecord: () => void; onOpen: (r: LocalRecord) => void; onAll: () => void; onPatrol: () => void; onCable: (ids: string[]) => void; lic: LicenseStatus; onSubscribe: () => void }) {
   const s = useSync();
   const pack = usePack();
   const now = useNow();
@@ -555,6 +570,17 @@ function HomeTab({
   return (
     <>
       <InstallHint />
+      {!lic.active ? (
+        <button className="g-banner g-banner-danger" onClick={onSubscribe} role="alert">
+          <Lock size={16} /> Subscription ended on {expiryLabel(lic.expiry)} — new fines are paused. Tap to subscribe.
+        </button>
+      ) : (
+        lic.warning && (
+          <button className="g-banner g-banner-warn" onClick={onSubscribe}>
+            <Clock size={16} /> Subscription ends in {lic.daysLeft} day{lic.daysLeft === 1 ? '' : 's'} ({expiryLabel(lic.expiry)}). Tap to renew.
+          </button>
+        )
+      )}
       {used != null && used >= STORAGE_WARN && (
         <div className={`g-banner ${used >= STORAGE_CRITICAL ? 'g-banner-danger' : 'g-banner-warn'}`} role="alert">
           <AlertTriangle size={16} />
@@ -871,8 +897,8 @@ function RecordList({ recs, onOpen }: { recs: LocalRecord[]; onOpen: (r: LocalRe
 }
 
 function RecordSheet({
-  rec, onClose, onEdit, onToast, onPrint, onCable,
-}: { rec: LocalRecord; onClose: () => void; onEdit: () => void; onToast: (t: { text: string; tone: 'ok' | 'warn' }) => void; onPrint: () => void; onCable: () => void }) {
+  rec, onClose, onEdit, onToast, onPrint, onCable, lic, onSubscribe,
+}: { rec: LocalRecord; onClose: () => void; onEdit: () => void; onToast: (t: { text: string; tone: 'ok' | 'warn' }) => void; onPrint: () => void; onCable: () => void; lic: LicenseStatus; onSubscribe: () => void }) {
   const [photos, setPhotos] = useState<{ kind: string; url: string }[]>([]);
   const [ask, setAsk] = useState<'delete' | 'mistake' | null>(null);
   useEffect(() => {
@@ -932,6 +958,10 @@ function RecordSheet({
             </div>
           )}
 
+          {!lic.active ? (
+            <SubscribeToSee onSubscribe={onSubscribe} />
+          ) : (
+          <>
           <div className="g-photos">
             {photos.length > 0
               ? photos.map((p) => (
@@ -996,6 +1026,8 @@ function RecordSheet({
               {rec.guardName} · {rec.deviceLabel}
             </dd>
           </dl>
+          </>
+          )}
           {rec.archivedAt && (
             <div className="g-note g-note-info">
               <Archive size={15} /> On the laptop{rec.archivedBy ? ` (${rec.archivedBy})` : ''} since {fmtDateTime(rec.archivedAt)}. Archived on this device — kept with its photos, never deleted.
@@ -1219,6 +1251,75 @@ function PatrolTab({ session, onCable, onToast }: { session: Session; onCable: (
   );
 }
 
+/* ── subscription / licence ───────────────────────────────────────────────── */
+/** Paste-a-key dialog. Opens from the Settings row, the home banner, and when a blocked action needs a live subscription. */
+function SubscriptionSheet({ lic, onClose }: { lic: LicenseStatus; onClose: () => void }) {
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const submit = async () => {
+    setBusy(true);
+    setResult(null);
+    const status = await applyKey(key).catch(() => null);
+    setBusy(false);
+    if (status) setResult({ ok: true, msg: `Subscription active until ${expiryLabel(status.expiry)}.` });
+    else setResult({ ok: false, msg: 'That key is not valid. Check you copied all of it, or ask Astrikos for a new one.' });
+  };
+  return (
+    <Sheet title="Subscription" onClose={onClose}>
+      <div className={`g-sub-state ${lic.active ? (lic.warning ? 'is-warn' : 'is-ok') : 'is-ended'}`}>
+        {lic.active ? <ShieldCheck size={20} /> : <Lock size={20} />}
+        <div>
+          <strong>{lic.active ? (lic.warning ? `Ends in ${lic.daysLeft} day${lic.daysLeft === 1 ? '' : 's'}` : 'Active') : 'Subscription ended'}</strong>
+          <div className="muted" style={{ fontSize: 13 }}>
+            {lic.active ? `Your subscription runs until ${expiryLabel(lic.expiry)}.` : `It ended on ${expiryLabel(lic.expiry)}. New fines are paused until you enter a key.`}
+          </div>
+        </div>
+      </div>
+      <p className="muted" style={{ margin: '4px 0 0' }}>
+        Enter the subscription key from Astrikos to extend your subscription. It works with no internet, and the same key works on all your devices.
+      </p>
+      <textarea
+        className="textarea mono"
+        value={key}
+        onChange={(e) => (setKey(e.target.value), setResult(null))}
+        placeholder="PPL1.…"
+        style={{ minHeight: 72, fontSize: 12 }}
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+      />
+      {result && (
+        <div className={`g-note ${result.ok ? 'g-note-ok' : 'g-note-danger'}`} style={{ margin: 0 }}>
+          {result.ok ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />} {result.msg}
+        </div>
+      )}
+      <div className="g-sheet-actions">
+        <button className="btn btn-lg" onClick={onClose}>
+          {result?.ok ? 'Done' : 'Close'}
+        </button>
+        <button className="btn btn-primary btn-lg" disabled={busy || key.trim().length < 8 || result?.ok} onClick={() => void submit()}>
+          {busy ? <Loader2 size={16} className="spin" /> : 'Activate key'}
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
+/** A record's details, hidden behind a subscribe prompt once the subscription has ended. */
+function SubscribeToSee({ onSubscribe }: { onSubscribe: () => void }) {
+  return (
+    <div className="g-sub-gate">
+      <Lock size={26} />
+      <strong>Subscribe to see full details</strong>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>Your subscription has ended. Renew it to view the full record and issue new fines. Tickets on this device are safe and still hand over to the laptop.</p>
+      <button className="btn btn-primary btn-lg" onClick={onSubscribe}>
+        <ShieldCheck size={17} /> Subscribe
+      </button>
+    </div>
+  );
+}
+
 /* ── settings ───────────────────────────────────────────────────────────── */
 /** English / العربية on the sign-in screen (also in Settings → Language). */
 function LangSwitch() {
@@ -1242,6 +1343,9 @@ function SettingsTab({ session, onSignOut }: { session: Session; onSignOut: () =
   const [saved, setSaved] = useState(false);
   const [askMode, setAskMode] = useState<'online' | 'offline' | null>(null);
   const [qa, setQa] = useState(false);
+  const [subOpen, setSubOpen] = useState(false);
+  const lic = useLicense();
+  useEffect(() => void refreshLicense(), []);
   const appKind = NATIVE_APP ? 'Android app' : isStandalone() ? 'Home Screen app' : 'Web app in the browser';
   useEffect(() => {
     void deviceInfo().then((d) => {
@@ -1289,6 +1393,20 @@ function SettingsTab({ session, onSignOut }: { session: Session; onSignOut: () =
           </div>
           <Toggle on={!CABLE_ONLY} disabled={CABLE_ONLY_BUILD} labelledBy="online-switch" onChange={(on) => setAskMode(on ? 'online' : 'offline')} />
         </div>
+      </section>
+
+      <div className="n-group-label">Subscription</div>
+      <section className="n-card n-group">
+        <button className="n-row pn-row-btn" onClick={() => setSubOpen(true)}>
+          <div className="n-row-icon">{lic.active ? <ShieldCheck size={18} color={lic.warning ? 'var(--app-warning)' : 'var(--app-success)'} /> : <Lock size={18} color="var(--app-danger)" />}</div>
+          <div className="n-row-main">
+            <div className="n-row-title">{lic.active ? (lic.warning ? `Ends in ${lic.daysLeft} day${lic.daysLeft === 1 ? '' : 's'}` : 'Active') : 'Subscription ended'}</div>
+            <div className="n-row-sub">
+              {lic.active ? `Your subscription will stop on ${expiryLabel(lic.expiry)}.` : `Ended ${expiryLabel(lic.expiry)} — new fines are paused. Tap to enter a key.`}
+            </div>
+          </div>
+          <ChevronRight size={16} className="faint" />
+        </button>
       </section>
 
       <div className="n-group-label">Help & version</div>
@@ -1417,6 +1535,7 @@ function SettingsTab({ session, onSignOut }: { session: Session; onSignOut: () =
       </p>
 
       {qa && <HelpQA onClose={() => setQa(false)} />}
+      {subOpen && <SubscriptionSheet lic={lic} onClose={() => setSubOpen(false)} />}
       {askMode && (
         <Confirm
           title={askMode === 'offline' ? 'Switch to offline mode?' : 'Go online?'}

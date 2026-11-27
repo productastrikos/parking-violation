@@ -65,4 +65,16 @@ const apk = release
 const out = path.join(root, 'release', process.argv[2] === '--debug' ? 'ParkPatrol-debug.apk' : 'ParkPatrol.apk');
 fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.copyFileSync(apk, out);
+// Self-check: the plate readers must start with the files AS PACKED in the APK
+// (the Android build renames/un-gzips assets; a 1.3 APK shipped with a reader that
+// could not start). Fails the build. Skip only with --skip-plate-check.
+if (!process.argv.includes('--skip-plate-check')) {
+  console.log('\n> plate reader self-check on the APK\'s own files');
+  const check = spawnSync(process.execPath, [path.join(root, 'scripts', 'test', 'plate-reader.mjs')], { cwd: root, env: { ...process.env, APK: out }, stdio: 'inherit' });
+  if (check.status !== 0) {
+    fs.renameSync(out, out.replace(/\.apk$/, '.BROKEN-plate-reader.apk'));
+    console.error(`\n  BUILD FAILED: the plate reader does not work in this APK — it was renamed *.BROKEN-plate-reader.apk so it cannot be shipped by mistake.\n`);
+    process.exit(1);
+  }
+}
 console.log(`\nAPK ready: ${out} (${(fs.statSync(out).size / 1048576).toFixed(1)} MB) · ${release ? 'release-signed' : 'DEBUG-signed'} · version ${pkg.version} (${versionCode})\n`);

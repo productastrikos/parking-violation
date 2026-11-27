@@ -25,7 +25,7 @@
 import type { Worker } from 'tesseract.js';
 import { emirateIn, findRows, parseRow, renderGreyCrop, renderGreyRow, renderRowMask, type Grey, type Row } from './plateCore';
 import { greyOf, greyToCanvas, loadBitmap } from './plateVision';
-import { emirateId, readPlateNet, type NetRead } from './plateNet';
+import { emirateId, plateNetStatus, readPlateNet, type NetRead } from './plateNet';
 
 export type Verdict = 'read' | 'unsure' | 'none';
 
@@ -57,7 +57,8 @@ export interface PlateRead {
  */
 const SIMD_TEST = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
 const LANG_KEY = './eng.traineddata';
-const START_TIMEOUT = 30_000;
+// Generous: a busy low-end handheld took ~45 s on first start in the emulator; the photo never waits for it.
+const START_TIMEOUT = 90_000;
 const RETRY_AFTER = 20_000;
 
 export type ReaderState = 'idle' | 'starting' | 'ready' | 'failed';
@@ -92,6 +93,33 @@ async function fetchOk(url: string) {
   return r;
 }
 
+/*
+ * The English model ships as public/ocr/eng.traineddata.gz. The Android build
+ * (aapt) UN-GZIPS every *.gz asset and drops the extension, so inside the APK the
+ * same file is ocr/eng.traineddata. Both names are tried, and a response only
+ * counts as the model if it is model-sized: a static server or the app's own
+ * server may answer a missing file with index.html (status 200). A cached copy
+ * that is not a model (an earlier failed start can leave one) is replaced.
+ * scripts/test/plate-reader.mjs APK=… runs the reader on the APK's own files.
+ */
+const MODEL_URLS = ['/ocr/eng.traineddata.gz', '/ocr/eng.traineddata'];
+const isModel = (b: unknown): boolean => b instanceof Uint8Array && b.length > 1_000_000;
+
+async function fetchModel(): Promise<Uint8Array> {
+  const tried: string[] = [];
+  for (const url of MODEL_URLS) {
+    try {
+      const r = await fetch(url);
+      const b: Uint8Array | null = r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+      if (b && isModel(b)) return b;
+      tried.push(`${url} → ${b ? `${b.length} bytes` : r.status}`);
+    } catch (e) {
+      tried.push(`${url} → ${(e as Error).message}`);
+    }
+  }
+  throw new Error(`Plate-reader language file missing (${tried.join('; ')})`);
+}
+
 /** Put the English model where the worker looks first: its IndexedDB cache. */
 async function seedModelCache() {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -107,8 +135,8 @@ async function seedModelCache() {
       g.onsuccess = () => resolve(g.result);
       g.onerror = () => reject(g.error);
     });
-    if (have) return;
-    const model = new Uint8Array(await (await fetchOk('/ocr/eng.traineddata.gz')).arrayBuffer());
+    if (isModel(have)) return;
+    const model = await fetchModel();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction('keyval', 'readwrite');
       tx.objectStore('keyval').put(model, LANG_KEY);
@@ -425,3 +453,11 @@ export async function readFrame(crop: HTMLCanvasElement): Promise<PlateRead> {
 
 /* For scripts/test/plate-reader.mjs: read a photo from the console of a running app. */
 (globalThis as { __ppReadPlate?: typeof readPlate }).__ppReadPlate = readPlate;
+/* …and check that BOTH readers start (the test fails the build if either cannot). */
+(globalThis as { __ppReaderStatus?: () => Promise<{ tesseract: string; net: string }> }).__ppReaderStatus = async () => {
+  const tesseract = await ensureReader().then(
+    () => 'ready',
+    (e) => `failed: ${(e as Error).message}`,
+  );
+  return { tesseract, net: await plateNetStatus() };
+};

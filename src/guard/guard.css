@@ -1891,3 +1891,15 @@
 :lang(ar) body, :lang(ar) .input, :lang(ar) button { font-family: 'Noto Sans Arabic', 'Noto Naskh Arabic', 'Segoe UI', Tahoma, 'Lato', sans-serif; }
 [dir='rtl'] .g-plate-row, [dir='rtl'] .plate-chip, [dir='rtl'] .g-plate, [dir='rtl'] .mono { direction: ltr; }
 [dir='rtl'] .lucide-chevron-right, [dir='rtl'] .lucide-arrow-left, [dir='rtl'] .lucide-chevron-left { transform: scaleX(-1); }
+
+/* ── subscription / licence ─────────────────────────────────────────────── */
+.g-sub-state { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--app-surface-2, #f4f6f8); margin-bottom: 12px; }
+.g-sub-state svg { flex: none; margin-top: 2px; }
+.g-sub-state.is-ok { color: var(--app-success); }
+.g-sub-state.is-warn { color: var(--app-warning); }
+.g-sub-state.is-ended { color: var(--app-danger); }
+.g-sub-state strong { display: block; color: var(--app-text); }
+.g-sub-gate { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 28px 18px; color: var(--app-danger); }
+.g-sub-gate strong { color: var(--app-text); font-size: 16px; }
+.g-sub-gate p { max-width: 34ch; }
+.g-sub-gate .btn { margin-top: 4px; }

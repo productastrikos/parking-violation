@@ -21,7 +21,7 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Camera, Check, Flashlight, FlashlightOff, Image as ImageIcon, Loader2, RotateCcw, ScanLine, X } from 'lucide-react';
-import { readFrame, readPlate, ensureReader, getReaderState, subscribeReader, withTimeout, NO_READ, type PlateRead } from './offline/plateOcr';
+import { readFrame, readPlate, ensureReader, getReaderError, getReaderState, subscribeReader, withTimeout, NO_READ, type PlateRead } from './offline/plateOcr';
 import { PlateChip } from '../lib/ui';
 
 export interface ScanResult extends PlateRead {
@@ -185,7 +185,7 @@ export default function PlateScanner({ onResult, onClose, onFallback }: { onResu
     setState('locked');
     setReadNote('');
     if (getReaderState() === 'failed') {
-      setReadNote('The plate reader is not available on this phone — use the photo and type the plate.');
+      setReadNote(`The plate reader could not start — use the photo and type the plate. (${getReaderError() || 'unknown reason'})`);
       return;
     }
     setReading(true);

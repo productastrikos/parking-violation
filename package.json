@@ -37,6 +37,7 @@
     "test:dock": "node scripts/test/dock-e2e.mjs",
     "test:backup": "node scripts/test/backup-e2e.mjs",
     "test:plates": "node scripts/test/plate-reader.mjs",
+    "test:license": "node scripts/test/license.mjs",
     "test:chaos": "node scripts/test/cable-chaos.mjs",
     "test:soak": "node scripts/test/soak-50k.mjs"
   },
@@ -71,6 +72,7 @@
     "@vitejs/plugin-react": "^4.3.1",
     "concurrently": "^9.1.0",
     "docx": "^9.15.4",
+    "fflate": "^0.8.3",
     "pmtiles": "^4.5.0",
     "typescript": "^5.5.3",
     "vite": "^5.4.2",

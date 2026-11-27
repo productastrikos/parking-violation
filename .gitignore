@@ -13,3 +13,6 @@ other_project
 # plate network models + ONNX runtime — placed by scripts/copy-ocr-assets.mjs (npm install)
 public/anpr
 public/ort
+
+# licence signing private key — Astrikos only, NEVER commit; back it up offline
+licensing

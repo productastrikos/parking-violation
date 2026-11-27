@@ -60,11 +60,18 @@ function load() {
       const [det, rec] = await Promise.all([ort.InferenceSession.create(DET, opts), ort.InferenceSession.create(REC, opts)]);
       return { ort, det, rec };
     } catch (e) {
-      console.warn('[plate-net] not available:', (e as Error).message);
+      netError = (e as Error).message;
+      console.warn('[plate-net] not available:', netError);
       return null;
     }
   })();
   return sessions;
+}
+let netError = '';
+
+/** 'ready', or why the network could not start (for the APK self-check in scripts/test/plate-reader.mjs). */
+export async function plateNetStatus() {
+  return (await load()) ? 'ready' : `failed: ${netError}`;
 }
 
 /** Load the models in the background (after sign-in), so the first plate is quick. */
